@@ -7,10 +7,8 @@ from harcerz_socjalny.models import AccountPage, Post
 from harcerz_socjalny.reader import ReadResult
 from harcerz_socjalny.review import (
     ReviewSettings,
-    account_performance,
     known_accounts,
     removal_proposals,
-    removal_reason,
     run_review,
 )
 
@@ -32,26 +30,6 @@ def perf(**kw):
     base = {"checks": 5, "ok_checks": 5, "failed_in_a_row": 0, "new_posts": 5, "relevant_posts": 2,
             "digest_items": 2, "selected": 1, "rejected": 0}
     return {**base, **kw}
-
-
-def test_performance_counts_and_failure_streak():
-    checks = [check(1, 20, relevant=1, digest=1), check(1, 22, "blocked", new=0), check(1, 21, "error", new=0),
-              check(1, 23, new=2), check(1, 24, "error", new=0), check(99, 24)]
-    reviewed = [{"account_id": 1, "review_status": "selected"}, {"account_id": 1, "review_status": "rejected"},
-                {"account_id": None, "review_status": "selected"}]
-    p = account_performance([acc(1)], checks, reviewed)[1]
-    assert (p["checks"], p["ok_checks"], p["failed_in_a_row"]) == (5, 2, 1)
-    assert (p["new_posts"], p["relevant_posts"], p["digest_items"], p["selected"], p["rejected"]) == (3, 1, 1, 1, 1)
-
-
-def test_removal_reasons():
-    assert removal_reason(perf(), S) is None
-    assert removal_reason(perf(failed_in_a_row=3, ok_checks=0), S) == "failing"
-    assert removal_reason(perf(ok_checks=2, new_posts=0), S) is None  # not enough successful checks yet
-    assert removal_reason(perf(new_posts=0, relevant_posts=0), S) == "inactive"
-    assert removal_reason(perf(relevant_posts=0), S) == "no_relevant_posts"
-    assert removal_reason(perf(selected=0, rejected=2), S) == "not_selected"
-    assert removal_reason(perf(selected=0, rejected=1), S) is None  # too few verdicts
 
 
 def test_removal_proposals_skip_snoozed_paused_and_agent_wide_failures():

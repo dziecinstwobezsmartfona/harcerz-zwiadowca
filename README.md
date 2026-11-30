@@ -104,7 +104,8 @@ src/harcerz_socjalny/
   publish.py          Supabase publisher + local outbox
   memory.py           local SQLite memory
   accounts.py         accounts, account checks and proposals in Supabase
-  review.py           account review: clean-up rules + discovery
+  review.py           account review: clean-up + discovery
+  stats.py            per-account stats and clean-up rules (no agent dependencies)
   discovery.py        candidate accounts from mentions and web search
   models.py           Pydantic schemas for structured output
   config.py           settings from .env

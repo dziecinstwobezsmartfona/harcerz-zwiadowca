@@ -7,16 +7,11 @@ authors = [
     { name = "strixaestas" }
 ]
 requires-python = ">=3.12"
+# Core: what the agent and the API share (config.py, accounts.py, stats.py, dedupe.py)
 dependencies = [
-    "httpx>=0.29.0",
-    "langchain>=1.5.2",
-    "langchain-openai>=1.8.5",
-    "langgraph>=1.2.24",
-    "langsmith>=0.16.2",
-    "playwright>=1.65.2",
     "psycopg>=3.3.9",
+    "pydantic>=2.12",
     "python-dotenv>=1.2.4",
-    "pyyaml>=6.0.4",
 ]
 
 [project.scripts]
@@ -26,11 +21,31 @@ harcerz-socjalny = "harcerz_socjalny:main"
 requires = ["uv_build>=0.13.7,<0.14.0"]
 build-backend = "uv_build"
 
+# Dependency groups instead of extras: `default-groups` installs all of them locally, so `uv sync` / `uv run`
+# (README, systemd units, CI) need no flags. The API container installs only `--no-default-groups --group api`.
 [dependency-groups]
+agent = [
+    "httpx>=0.29.0",
+    "langchain>=1.5.2",
+    "langchain-openai>=1.8.5",
+    "langgraph>=1.2.24",
+    "langsmith>=0.16.2",
+    "playwright>=1.65.2",
+    "pyyaml>=6.0.4",
+]
+api = [
+    "fastapi>=0.165.0",
+    "psycopg[binary,pool]>=3.3.9",
+    "uvicorn[standard]>=0.55.0",
+]
 dev = [
+    "httpx>=0.29.0",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
 ]
+
+[tool.uv]
+default-groups = ["dev", "agent", "api"]
 
 [tool.ruff]
 line-length = 140

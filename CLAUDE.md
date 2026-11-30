@@ -8,7 +8,7 @@ README.md has the user-facing overview and the architecture diagrams.
 
 ## Commands
 ```bash
-uv sync                                         # install (Python 3.12, src layout)
+uv sync                                         # install everything (Python 3.12, src layout; all dependency groups)
 uv run pytest                                   # tests
 uv run ruff check                               # lint (must stay clean; CI runs both)
 uv run harcerz-socjalny [--limit N]             # daily run
@@ -25,6 +25,7 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
 - `dedupe.py` keys (normalized URL + text hash). `analyze.py` triage + digest (LARGE_MODEL).
 - `publish.py` SupabasePublisher + local Outbox. `memory.py` local SQLite. `accounts.py` PostgresAccountStore.
 - Account review, `review.py`: rule-based clean-up + `discovery.py` (mentions + Serper search) -> proposals.
+  The clean-up rules and per-account stats live in `stats.py` (no agent imports, shared with the upcoming API).
 - `models.py` Pydantic schemas for all structured output.
 - Storage: `data/` (gitignored) holds memory.db, browser-profile, outbox, debug. `sql/schema.sql` = Supabase tables.
   `config/focus.md` = the foundation's focus (Polish, edited by the user, fed to the models). `config/accounts.yaml` = seed list only.
@@ -58,6 +59,9 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
   explicit migration in `memory.py`, or existing data/memory.db files break.
 - If CLI flags or the entry point change, update `scripts/install_schedule.sh` (the systemd units call the CLI) and the README.
 - Keep the README (incl. Mermaid diagrams) in sync when the pipeline or review flow changes.
+- Dependencies: core (`[project] dependencies`) is only what config/accounts/stats need; agent-only packages go in the
+  `agent` group, API packages in `api` (`uv add --group agent ...`). `default-groups` installs all locally. Modules the
+  API uses (`config`, `accounts`, `stats`, `dedupe`) must not import agent packages (tests/test_stats.py checks it).
 - Code, comments, docstrings and commit messages in English. Ruff: line length 140, rules E F I UP B.
 
 ## Testing
