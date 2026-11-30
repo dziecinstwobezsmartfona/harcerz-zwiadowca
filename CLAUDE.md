@@ -13,7 +13,7 @@ and publishes it to Supabase. Portfolio project: clean code, tests, full LangSmi
 - Local memory: SQLite (data/memory.db). Cloud output: Supabase Postgres (session pooler), tables in sql/schema.sql
 - Settings in .env, read by config.py (HARCERZ_* variables)
 
-## Done (steps 1-11)
+## Done (steps 1-12)
 - Login script, smoke scripts (browser, LLM, DB)
 - read_account(): per-post snapshots -> skip seen posts -> clean (snapshot_filter.py) -> extract with SMALL_MODEL
 - Memory (local SQLite): seen_items (normalized URL + text hash), stories, runs, mentions (accounts that relevant
@@ -48,13 +48,19 @@ and publishes it to Supabase. Portfolio project: clean code, tests, full LangSmi
   New settings: SERPER_API_KEY (without it discovery uses snowball leads only), HARCERZ_REVIEW_WINDOW_DAYS (28),
   HARCERZ_REVIEW_MIN_CHECKS (7), HARCERZ_DISCOVERY_MAX_CANDIDATES (10). After pulling this step, re-run
   sql/schema.sql in Supabase (idempotent) and scripts/import_accounts.py to move accounts to Postgres.
+- Step 12, scheduling (Linux): scripts/install_schedule.sh asks for digest frequency (daily / Mon-Fri / chosen days /
+  weekly, never more than daily) and review frequency (weekly / monthly / daily / never) + times, then writes systemd
+  user units harcerz-{digest,review}.{service,timer} (Persistent=true catches up missed runs; --dry-run prints them).
+  Services set HARCERZ_HEADLESS=true and share a flock on data/agent.lock, so only one browser uses the profile.
+  Headless works because browser.py sends the browser's own user-agent with "HeadlessChrome" -> "Chrome"
+  (read once per run from a throwaway headless browser, so it follows Chromium updates). Logs: journalctl --user -u harcerz-digest.
+  scripts/uninstall_schedule.sh removes the units (never data/ or .env).
 
 ## Known issues
 - Facebook sometimes shows the same post under a different pfbid permalink: the text-hash check catches it,
   but it costs an extraction call. Fix only if it becomes frequent.
 
 ## Next steps
-12. Daily scheduling
 13. README, architecture diagram, CI
 
 ## Working style

@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 from langsmith import traceable
-from playwright.sync_api import Locator, Page, sync_playwright
+from playwright.sync_api import Locator, Page, Playwright, sync_playwright
 
 from . import config
 from .snapshot_filter import clean_post_snapshot, find_permalink
@@ -110,6 +110,33 @@ def _summary(snap: AccountSnapshot) -> dict:
     return {**snap.stats, "preview": preview}
 
 
+# Headless Chromium says "HeadlessChrome/<version>" in its user-agent, an easy bot signal for Facebook.
+# Filled once per process by _user_agent(), so the version always matches the installed browser.
+_headless_user_agent: str | None = None
+
+
+def headed_user_agent(user_agent: str) -> str:
+    """The user-agent the same browser sends when it runs with a window."""
+    return user_agent.replace("HeadlessChrome/", "Chrome/")
+
+
+def _user_agent(p: Playwright) -> str | None:
+    """None (browser default) for a headed run; for a headless run, the browser's real user-agent minus "Headless".
+
+    Read from a short-lived headless browser without the profile, so the persistent context can start with it.
+    """
+    global _headless_user_agent
+    if not config.HARCERZ_HEADLESS:
+        return None
+    if _headless_user_agent is None:
+        browser = p.chromium.launch(executable_path=config.BROWSER_PATH, headless=True)
+        try:
+            _headless_user_agent = headed_user_agent(browser.new_page().evaluate("navigator.userAgent"))
+        finally:
+            browser.close()
+    return _headless_user_agent
+
+
 @traceable(run_type="tool", name="snapshot_account", process_outputs=_summary)
 def snapshot_account(
     url: str,
@@ -126,6 +153,7 @@ def snapshot_account(
             user_data_dir=str(config.HARCERZ_PROFILE_DIR),
             executable_path=config.BROWSER_PATH,
             headless=config.HARCERZ_HEADLESS,
+            user_agent=_user_agent(p),
             viewport={"width": 1280, "height": 900},
             locale="pl-PL",
         )
