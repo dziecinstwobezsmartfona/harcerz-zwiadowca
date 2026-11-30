@@ -1,0 +1,190 @@
+"""Publish the daily digest to Supabase Postgres (tables in sql/schema.sql), with a local outbox as fallback.
+
+If Supabase can't be reached, the digest is written to the outbox (one JSON file per run) and sent
+on a later run, oldest first. A queued digest counts as published: it will reach readers, just later.
+
+One digest per day (digests.digest_date is unique). A second run on the same day replaces the digest,
+unless it has no news: a "no news" digest never replaces one that already exists.
+"""
+
+import json
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from langsmith import traceable
+
+log = logging.getLogger(__name__)
+
+Outcome = Literal["inserted", "replaced", "kept_existing"]
+Publisher = Callable[[dict[str, Any]], Outcome]  # takes a publication, raises if it couldn't publish
+
+DIGEST_FIELDS = ("digest_date", "headline", "summary", "stories", "ideas", "stats", "langsmith_trace_url")
+ITEM_FIELDS = ("platform", "author", "url", "posted_at", "excerpt", "category", "relevance", "story_title")
+
+
+class PublishError(RuntimeError):
+    pass
+
+
+def has_news(publication: dict[str, Any]) -> bool:
+    return bool(publication.get("items"))
+
+
+def _timestamp(value: Any) -> str | None:
+    """posted_at comes from the model: keep it only if Postgres will accept it, so one bad date
+    can't block the whole digest."""
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value)).isoformat()
+    except ValueError:
+        return None
+
+
+def _relevance(value: Any) -> int | None:
+    try:
+        return min(10, max(0, int(value)))
+    except (TypeError, ValueError):
+        return None
+
+
+def digest_row(publication: dict[str, Any]) -> dict[str, Any]:
+    """The digests row. jsonb columns are passed as JSON text."""
+    row = {k: publication.get(k) for k in DIGEST_FIELDS}
+    row["stories"] = json.dumps(publication.get("stories") or [], ensure_ascii=False)
+    row["ideas"] = json.dumps(publication.get("ideas") or [], ensure_ascii=False)
+    row["stats"] = json.dumps(publication.get("stats") or {}, ensure_ascii=False, default=str)
+    return row
+
+
+def item_rows(publication: dict[str, Any]) -> list[dict[str, Any]]:
+    """The digest_items rows (without digest_id). Items need a URL, and a URL appears once per digest."""
+    rows, urls = [], set()
+    for it in publication.get("items") or []:
+        url = it.get("url")
+        if not url or url in urls:
+            continue
+        urls.add(url)
+        row = {k: it.get(k) for k in ITEM_FIELDS}
+        row["platform"] = row["platform"] or "unknown"
+        row["posted_at"] = _timestamp(row["posted_at"])
+        row["relevance"] = _relevance(row["relevance"])
+        rows.append(row)
+    return rows
+
+
+class SupabasePublisher:
+    """Writes one digest and its items in a single transaction."""
+
+    def __init__(self, db_url: str | None, connect_timeout: int = 15):
+        self.db_url = db_url
+        self.connect_timeout = connect_timeout
+
+    @traceable(name="publish_to_supabase", run_type="tool")
+    def __call__(self, publication: dict[str, Any]) -> Outcome:
+        if not self.db_url:
+            raise PublishError("SUPABASE_DB_URL is not set")
+        import psycopg  # imported here so tests don't need it
+
+        row = digest_row(publication)
+        with psycopg.connect(self.db_url, connect_timeout=self.connect_timeout) as conn, conn.cursor() as cur:
+            cur.execute("SELECT id FROM digests WHERE digest_date = %(digest_date)s FOR UPDATE", row)
+            existing = cur.fetchone()
+            if existing and not has_news(publication):
+                return "kept_existing"
+            if existing:
+                digest_id = existing[0]
+                cur.execute(
+                    """
+                    UPDATE digests SET headline = %(headline)s, summary = %(summary)s,
+                        stories = %(stories)s::jsonb, ideas = %(ideas)s::jsonb, stats = %(stats)s::jsonb,
+                        langsmith_trace_url = %(langsmith_trace_url)s, updated_at = now()
+                    WHERE id = %(id)s
+                    """,
+                    {**row, "id": digest_id},
+                )
+                cur.execute("DELETE FROM digest_items WHERE digest_id = %s", (digest_id,))
+            else:
+                cur.execute(
+                    """
+                    INSERT INTO digests (digest_date, headline, summary, stories, ideas, stats, langsmith_trace_url)
+                    VALUES (%(digest_date)s, %(headline)s, %(summary)s, %(stories)s::jsonb, %(ideas)s::jsonb,
+                        %(stats)s::jsonb, %(langsmith_trace_url)s)
+                    RETURNING id
+                    """,
+                    row,
+                )
+                digest_id = cur.fetchone()[0]
+            items = [{**r, "digest_id": digest_id} for r in item_rows(publication)]
+            if items:
+                cur.executemany(
+                    """
+                    INSERT INTO digest_items
+                        (digest_id, platform, author, url, posted_at, excerpt, category, relevance, story_title)
+                    VALUES (%(digest_id)s, %(platform)s, %(author)s, %(url)s, %(posted_at)s, %(excerpt)s,
+                        %(category)s, %(relevance)s, %(story_title)s)
+                    """,
+                    items,
+                )
+        return "replaced" if existing else "inserted"
+
+
+class Outbox:
+    """Digests waiting to be published: <digest_date>_run<run_id>.json, sent in name order (oldest first)."""
+
+    def __init__(self, directory: Path):
+        self.dir = directory
+
+    def pending(self) -> list[Path]:
+        return sorted(self.dir.glob("*.json")) if self.dir.exists() else []
+
+    def put(self, publication: dict[str, Any], run_id: int) -> Path:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        path = self.dir / f"{publication['digest_date']}_run{run_id:06d}.json"
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(publication, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+        tmp.replace(path)  # never leave a half-written file in the queue
+        return path
+
+
+@dataclass
+class PublishResult:
+    published_to: str  # "supabase" or "outbox:<path>"
+    outcome: Outcome | None = None  # None when queued
+    flushed: list[str] = field(default_factory=list)  # outbox files sent during this run
+    errors: list[str] = field(default_factory=list)
+
+
+@traceable(name="flush_outbox")
+def flush_outbox(outbox: Outbox, publisher: Publisher) -> tuple[list[str], list[str]]:
+    """Send queued digests, oldest first. A file is deleted only after its digest is committed.
+    Stops at the first failure so the order is kept. Returns (sent file names, errors)."""
+    sent = []
+    for path in outbox.pending():
+        try:
+            publisher(json.loads(path.read_text(encoding="utf-8")))
+        except Exception as e:
+            log.warning("outbox: %s not sent: %s", path.name, e)
+            return sent, [f"outbox {path.name}: {type(e).__name__}: {e}"]
+        path.unlink()
+        sent.append(path.name)
+    return sent, []
+
+
+def publish_with_fallback(publication: dict[str, Any], run_id: int, publisher: Publisher, outbox: Outbox) -> PublishResult:
+    """Flush the outbox, then publish. If anything is still queued, today's digest is queued behind it,
+    so an older digest can never overwrite a newer one."""
+    flushed, errors = flush_outbox(outbox, publisher)
+    if not errors:
+        try:
+            outcome = publisher(publication)
+            return PublishResult("supabase", outcome, flushed)
+        except Exception as e:
+            log.warning("publishing failed, queued in the outbox: %s", e)
+            errors.append(f"publish: {type(e).__name__}: {e}")
+    path = outbox.put(publication, run_id)
+    return PublishResult(f"outbox:{path}", None, flushed, errors)

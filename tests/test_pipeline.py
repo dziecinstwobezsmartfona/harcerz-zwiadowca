@@ -1,4 +1,4 @@
-"""Pipeline tests with a fake reader, triager and writer: no browser, no model, no tracing."""
+"""Pipeline tests with a fake reader, triager, writer and publisher: no browser, model, database or tracing."""
 
 import json
 from datetime import date
@@ -75,28 +75,52 @@ class FakeWriter:
         }
 
 
-def run(db, tmp_path, pages, writer=None, today=TODAY):
+class FakePublisher:
+    """Records what it published; raises while `down` is set."""
+
+    def __init__(self, down=False):
+        self.down = down
+        self.published = []
+
+    def __call__(self, publication):
+        if self.down:
+            raise ConnectionError("supabase unreachable")
+        self.published.append(publication)
+        return "inserted"
+
+
+@pytest.fixture
+def pub():
+    return FakePublisher()
+
+
+def run(db, tmp_path, pages, writer=None, today=TODAY, publisher=None):
     return run_daily(
         memory_path=db,
         reader=fake_reader(pages),
         triager=fake_triager,
         writer=writer or FakeWriter(),
-        digest_dir=tmp_path / "digests",
+        publisher=publisher or FakePublisher(),
+        outbox_dir=tmp_path / "outbox",
         today=today,
     )
 
 
-def digests(tmp_path) -> list[dict]:
-    return [json.loads(p.read_text()) for p in sorted((tmp_path / "digests").iterdir())]
+def outbox(tmp_path) -> list[dict]:
+    d = tmp_path / "outbox"
+    return [json.loads(p.read_text()) for p in sorted(d.glob("*.json"))] if d.exists() else []
 
 
-def test_happy_path(db, tmp_path):
-    stats = run(db, tmp_path, {A: [Post(url=f"{A}/posts/pfbid1", text=LONG_A)], B: [Post(url=f"{B}/posts/pfbid2", text=LONG_B)]})
+def test_happy_path(db, tmp_path, pub):
+    pages = {A: [Post(url=f"{A}/posts/pfbid1", text=LONG_A)], B: [Post(url=f"{B}/posts/pfbid2", text=LONG_B)]}
+    stats = run(db, tmp_path, pages, publisher=pub)
 
     assert stats["accounts_ok"] == 2 and stats["new_items"] == 2 and stats["relevant_items"] == 2
-    assert stats["published"]
-    digest = json.loads((tmp_path / "digests" / f"2026-11-30_run{stats['run_id']}.json").read_text())
+    assert stats["published"] and stats["published_to"] == "supabase" and stats["publish_outcome"] == "inserted"
+    (digest,) = pub.published
     assert {it["author"] for it in digest["items"]} == {"Page A", "Page B"}
+    assert digest["stats"]["run_id"] == stats["run_id"] and digest["stats"]["new_items"] == 2
+    assert "langsmith_trace_url" in digest and outbox(tmp_path) == []
     with Memory(db) as m:
         assert m.seen_count() == 2
         assert m.recent_runs(1)[0]["status"] == "ok"
@@ -116,13 +140,13 @@ def test_only_relevant_items_reach_the_writer(db, tmp_path):
         assert [tuple(r) for r in rows] == [("Page A", 9, "2026-11-30"), ("Page B", 2, None)]
 
 
-def test_nothing_relevant_publishes_no_news(db, tmp_path):
+def test_nothing_relevant_publishes_no_news(db, tmp_path, pub):
     writer = FakeWriter()
-    stats = run(db, tmp_path, {A: [Post(url=f"{A}/posts/pfbid1", text=DULL)], B: []}, writer)
+    stats = run(db, tmp_path, {A: [Post(url=f"{A}/posts/pfbid1", text=DULL)], B: []}, writer, publisher=pub)
 
     assert stats["published"] and stats["relevant_items"] == 0
     assert writer.calls == []
-    (digest,) = digests(tmp_path)
+    (digest,) = pub.published
     assert digest["headline"] == NO_NEWS_HEADLINE and digest["items"] == []
     assert "Sprawdzone konta: 2 z 2. Nowe posty: 1." in digest["summary"]
 
@@ -135,13 +159,13 @@ def test_recent_stories_reach_the_writer(db, tmp_path):
     assert [s["title"] for s in writer.calls[0]["recent"]] == ["Historia 2026-11-29"]
 
 
-def test_failing_accounts_dont_stop_the_run(db, tmp_path):
+def test_failing_accounts_dont_stop_the_run(db, tmp_path, pub):
     pages = {A: AccountPage(blocked=True, blocked_reason="login wall"), B: RuntimeError("browser crashed")}
-    stats = run(db, tmp_path, pages)
+    stats = run(db, tmp_path, pages, publisher=pub)
 
     assert stats["accounts_failed"] == 2 and len(stats["errors"]) == 2
     assert stats["published"]  # a no-news digest that says the accounts couldn't be read
-    (digest,) = digests(tmp_path)
+    (digest,) = pub.published
     assert digest["headline"] == NO_NEWS_HEADLINE and "Nie udało się odczytać" in digest["summary"]
     with Memory(db) as m:
         assert all(a["fail_count"] == 1 for a in m.list_accounts())
@@ -153,13 +177,14 @@ def test_one_failure_others_still_read(db, tmp_path):
     assert stats["accounts_ok"] == 1 and stats["new_items"] == 1 and stats["published"]
 
 
-def test_second_run_publishes_no_news(db, tmp_path):
+def test_second_run_publishes_no_news(db, tmp_path, pub):
     pages = {A: [Post(url=f"{A}/posts/pfbid1", text=LONG_A)], B: []}
-    run(db, tmp_path, pages)
-    stats = run(db, tmp_path, pages)
+    run(db, tmp_path, pages, publisher=pub)
+    stats = run(db, tmp_path, pages, publisher=pub)
 
+    # The publisher gets both; SupabasePublisher keeps the first (a no-news digest never replaces one)
     assert stats["new_items"] == 0 and stats["published"]
-    first, second = digests(tmp_path)
+    first, second = pub.published
     assert len(first["items"]) == 1
     assert second["headline"] == NO_NEWS_HEADLINE and second["items"] == []
     with Memory(db) as m:
@@ -178,3 +203,34 @@ def test_crash_marks_run_failed(db, tmp_path, monkeypatch):
     with Memory(db) as m:
         assert m.recent_runs(1)[0]["status"] == "failed"
         assert m.seen_count() == 0
+
+
+def test_supabase_down_queues_the_digest(db, tmp_path):
+    stats = run(db, tmp_path, {A: [Post(url=f"{A}/posts/pfbid1", text=LONG_A)], B: []}, publisher=FakePublisher(down=True))
+
+    assert stats["published"] and stats["published_to"].startswith("outbox:")
+    assert stats["publish_outcome"] is None and "supabase unreachable" in stats["publish_errors"][0]
+    (queued,) = outbox(tmp_path)
+    assert len(queued["items"]) == 1 and queued["stats"]["run_id"] == stats["run_id"]
+    with Memory(db) as m:  # queued counts as published: the post is not analysed again
+        rows = m.db.execute("SELECT published_on FROM seen_items").fetchall()
+        assert [tuple(r) for r in rows] == [("2026-11-30",)]
+        assert m.recent_runs(1)[0]["status"] == "ok"
+
+
+def test_next_run_sends_the_queue_first(db, tmp_path, pub):
+    run(db, tmp_path, {A: [Post(url=f"{A}/posts/pfbid1", text=LONG_A)], B: []}, today=date(2026, 11, 29),
+        publisher=FakePublisher(down=True))
+    stats = run(db, tmp_path, {A: [], B: [Post(url=f"{B}/posts/pfbid2", text=LONG_B)]}, publisher=pub)
+
+    assert [d["digest_date"] for d in pub.published] == ["2026-11-29", "2026-11-30"]
+    assert len(stats["outbox_flushed"]) == 1 and stats["published_to"] == "supabase"
+    assert outbox(tmp_path) == []
+
+
+def test_still_down_keeps_both_in_order(db, tmp_path):
+    down = FakePublisher(down=True)
+    run(db, tmp_path, {A: [Post(url=f"{A}/posts/pfbid1", text=LONG_A)], B: []}, today=date(2026, 11, 29), publisher=down)
+    run(db, tmp_path, {A: [], B: [Post(url=f"{B}/posts/pfbid2", text=LONG_B)]}, publisher=down)
+
+    assert [d["digest_date"] for d in outbox(tmp_path)] == ["2026-11-29", "2026-11-30"]

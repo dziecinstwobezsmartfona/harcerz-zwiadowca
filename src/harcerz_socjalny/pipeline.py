@@ -3,12 +3,11 @@
     select_accounts -> read_accounts -> dedupe -> triage -> digest -> publish -> remember
 
 Every finished run publishes a digest, even without relevant posts ("no news"), so readers can see it ran.
-Publish is a placeholder for now (step 10): it writes a local JSON file.
+Publish sends the digest to Supabase; if that fails it waits in a local outbox for the next run (publish.py).
 New posts are written to memory only in `remember`, after publishing, so a crashed run loses nothing:
 the posts are simply read again the next day.
 """
 
-import json
 import logging
 from collections.abc import Callable
 from datetime import date
@@ -22,6 +21,7 @@ from . import config
 from .analyze import RECENT_STORY_DAYS, no_news_digest, triage_items, write_digest
 from .dedupe import drop_cross_duplicates
 from .memory import Memory
+from .publish import Outbox, Publisher, SupabasePublisher, publish_with_fallback
 from .reader import ReadResult, read_account
 
 log = logging.getLogger(__name__)
@@ -36,6 +36,7 @@ Writer = Callable[[list[dict[str, Any]], list[dict[str, Any]], str], dict[str, A
 class PipelineState(TypedDict, total=False):
     run_id: int
     digest_date: str
+    trace_url: str | None
     limit: int
     accounts: list[dict[str, Any]]  # rows from the accounts table
     reads: list[dict[str, Any]]  # {"account": row, "posts": [Post, ...]} for accounts read successfully
@@ -45,7 +46,10 @@ class PipelineState(TypedDict, total=False):
     relevant_items: int  # posts at or above the relevance threshold
     digest: dict[str, Any] | None
     published: bool
-    published_to: str | None
+    published_to: str | None  # "supabase" or "outbox:<path>"
+    publish_outcome: str | None  # inserted / replaced / kept_existing, None when queued
+    outbox_flushed: list[str]  # queued digests from earlier runs sent during this run
+    publish_errors: list[str]
 
 
 def build_graph(
@@ -54,11 +58,13 @@ def build_graph(
     reader: Reader = read_account,
     triager: Triager = triage_items,
     writer: Writer = write_digest,
-    digest_dir: Path | None = None,
+    publisher: Publisher | None = None,
+    outbox_dir: Path | None = None,
     min_relevance: int | None = None,
 ):
-    """Compile the pipeline. `reader`, `triager`, `writer` and `digest_dir` can be swapped in tests."""
-    digest_dir = digest_dir or config.HARCERZ_DIGEST_DIR
+    """Compile the pipeline. `reader`, `triager`, `writer`, `publisher` and `outbox_dir` can be swapped in tests."""
+    publisher = publisher or SupabasePublisher(config.SUPABASE_DB_URL)
+    outbox = Outbox(outbox_dir or config.HARCERZ_OUTBOX_DIR)
     min_relevance = config.HARCERZ_MIN_RELEVANCE if min_relevance is None else min_relevance
 
     def select_accounts(state: PipelineState) -> PipelineState:
@@ -115,12 +121,16 @@ def build_graph(
         return {"digest": result, "relevant_items": len(relevant)}
 
     def publish(state: PipelineState) -> PipelineState:
-        # Placeholder (step 10): write a local JSON file instead of Supabase.
-        # One file per run, so a second run on the same day doesn't overwrite the first.
-        digest_dir.mkdir(parents=True, exist_ok=True)
-        path = digest_dir / f"{state['digest_date']}_run{state['run_id']}.json"
-        path.write_text(json.dumps(state["digest"], ensure_ascii=False, indent=2), encoding="utf-8")
-        return {"published": True, "published_to": str(path)}
+        publication = {**state["digest"], "stats": digest_stats(state), "langsmith_trace_url": state.get("trace_url")}
+        result = publish_with_fallback(publication, state["run_id"], publisher, outbox)
+        # Queued counts as published: the digest will reach Supabase on a later run
+        return {
+            "published": True,
+            "published_to": result.published_to,
+            "publish_outcome": result.outcome,
+            "outbox_flushed": result.flushed,
+            "publish_errors": result.errors,
+        }
 
     def remember(state: PipelineState) -> PipelineState:
         published = state.get("published", False)
@@ -151,19 +161,33 @@ def build_graph(
     return g.compile()
 
 
-def run_stats(state: PipelineState) -> dict[str, Any]:
+def digest_stats(state: PipelineState) -> dict[str, Any]:
+    """Stats stored with the digest in Supabase."""
     stats = state.get("account_stats", [])
     return {
+        "run_id": state["run_id"],
         "accounts_selected": len(state.get("accounts", [])),
         "accounts_ok": sum(s["status"] == "ok" for s in stats),
         "accounts_failed": sum(s["status"] != "ok" for s in stats),
         "posts_extracted": sum(s.get("posts_extracted", 0) for s in stats),
         "new_items": len(state.get("items", [])),
         "relevant_items": state.get("relevant_items", 0),
-        "published": state.get("published", False),
-        "published_to": state.get("published_to"),
         "errors": state.get("errors", []),
         "accounts": stats,
+    }
+
+
+def run_stats(state: PipelineState) -> dict[str, Any]:
+    """Stats stored locally in the runs table (and printed by the CLI)."""
+    stats = digest_stats(state)
+    del stats["run_id"]
+    return {
+        **stats,
+        "published": state.get("published", False),
+        "published_to": state.get("published_to"),
+        "publish_outcome": state.get("publish_outcome"),
+        "outbox_flushed": state.get("outbox_flushed", []),
+        "publish_errors": state.get("publish_errors", []),
     }
 
 
@@ -184,20 +208,29 @@ def run_daily(
     reader: Reader = read_account,
     triager: Triager = triage_items,
     writer: Writer = write_digest,
-    digest_dir: Path | None = None,
+    publisher: Publisher | None = None,
+    outbox_dir: Path | None = None,
     today: date | None = None,
 ) -> dict[str, Any]:
     """Run the whole pipeline once. Returns the run stats."""
     digest_date = (today or date.today()).isoformat()
     run_tree = get_current_run_tree()
     with Memory(memory_path or config.HARCERZ_MEMORY_DB) as memory:
-        run_id = memory.start_run(_trace_url(run_tree))
+        trace_url = _trace_url(run_tree)
+        run_id = memory.start_run(trace_url)
         if run_tree is not None:
             run_tree.add_metadata({"digest_date": digest_date, "run_id": run_id})
-        graph = build_graph(memory, reader=reader, triager=triager, writer=writer, digest_dir=digest_dir)
+        graph = build_graph(
+            memory, reader=reader, triager=triager, writer=writer, publisher=publisher, outbox_dir=outbox_dir
+        )
         try:
             state = graph.invoke(
-                {"run_id": run_id, "digest_date": digest_date, "limit": limit or config.HARCERZ_MAX_ACCOUNTS},
+                {
+                    "run_id": run_id,
+                    "digest_date": digest_date,
+                    "trace_url": trace_url,
+                    "limit": limit or config.HARCERZ_MAX_ACCOUNTS,
+                },
                 config={"run_name": "daily_pipeline"},
             )
         except Exception as e:
