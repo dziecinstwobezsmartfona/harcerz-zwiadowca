@@ -64,3 +64,19 @@ def content_hash(text: str | None) -> str | None:
     if len(t) < MIN_TEXT_FOR_HASH:
         return None
     return hashlib.sha1(t[:600].encode("utf-8")).hexdigest()
+
+
+def drop_cross_duplicates(items: list[dict]) -> list[dict]:
+    """Keep the first of items sharing an item_key or content_hash (e.g. the same post shared by two accounts)."""
+    keys: set[str] = set()
+    hashes: set[str] = set()
+    unique = []
+    for it in items:
+        h = it.get("content_hash")
+        if it["item_key"] in keys or (h and h in hashes):
+            continue
+        keys.add(it["item_key"])
+        if h:
+            hashes.add(h)
+        unique.append(it)
+    return unique

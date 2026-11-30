@@ -41,3 +41,15 @@ def test_content_hash_ignores_links_hashtags_and_punctuation():
 
 def test_content_hash_skips_short_texts():
     assert content_hash("Zapraszamy!") is None
+
+
+def test_drop_cross_duplicates_by_key_and_hash():
+    from harcerz_socjalny.dedupe import drop_cross_duplicates
+
+    items = [
+        {"item_key": "a", "content_hash": "h1"},
+        {"item_key": "a", "content_hash": None},  # same key
+        {"item_key": "b", "content_hash": "h1"},  # same text, other link
+        {"item_key": "c", "content_hash": None},
+    ]
+    assert [it["item_key"] for it in drop_cross_duplicates(items)] == ["a", "c"]

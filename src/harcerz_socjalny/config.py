@@ -23,3 +23,5 @@ HARCERZ_HEADLESS = os.getenv("HARCERZ_HEADLESS", "false").strip().lower() in ("1
 LARGE_MODEL = os.getenv("LARGE_MODEL", "openai:gpt-6.2-sol")
 SMALL_MODEL = os.getenv("SMALL_MODEL", "openai:gpt-6-luna")
 MAX_SNAPSHOT_CHARS = int(os.getenv("MAX_SNAPSHOT_CHARS", "80000"))
+HARCERZ_DIGEST_DIR = _path("HARCERZ_DIGEST_DIR", "data/digests")
+HARCERZ_MAX_ACCOUNTS = int(os.getenv("HARCERZ_MAX_ACCOUNTS", "50"))
