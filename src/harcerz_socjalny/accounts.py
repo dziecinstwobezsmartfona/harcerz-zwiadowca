@@ -14,6 +14,9 @@ from .dedupe import normalize_url
 
 ACCOUNT_STATUSES = ("active", "paused", "candidate", "screened_out", "rejected", "removed")
 ACCOUNT_SOURCES = ("seed", "manual", "discovered")
+ACCOUNT_PLATFORMS = ("facebook",)  # platforms the reader supports; a new one needs browser and dedupe support first
+MANUAL_STATUSES = ("active", "paused", "removed")  # what a person may set directly (the rest comes from proposals)
+REVIEW_STATUSES = ("pending", "selected", "rejected")  # a reader's verdict on a digest item
 
 # What a decision on a proposal does to its account: (kind, accepted) -> new status (None: unchanged)
 DECISIONS = {
@@ -24,18 +27,41 @@ DECISIONS = {
 }
 
 
+def proposal_outcome(kind: str) -> dict[str, str | None]:
+    """The account status that accepting or dismissing a proposal of this kind leads to (None: unchanged)."""
+    return {"accept": DECISIONS[(kind, True)], "dismiss": DECISIONS[(kind, False)]}
+
+
+class PendingProposalError(Exception):
+    """An account's status can't be changed by hand while a proposal for it waits for a decision."""
+
+    def __init__(self, proposal_id: int, kind: str):
+        super().__init__(f"account has a pending {kind!r} proposal ({proposal_id}): decide it instead")
+        self.proposal_id = proposal_id
+        self.kind = kind
+
+
 class PostgresAccountStore:
-    def __init__(self, db_url: str | None, connect_timeout: int = 15):
-        if not db_url:
+    """`pool` (a psycopg_pool.ConnectionPool) is for the long-running API; the agent and the scripts connect per call."""
+
+    def __init__(self, db_url: str | None, connect_timeout: int = 15, pool: Any = None):
+        if not db_url and pool is None:
             raise ValueError("SUPABASE_DB_URL is not set")
         self.db_url = db_url
         self.connect_timeout = connect_timeout
+        self.pool = pool
 
     @contextmanager
     def _cursor(self) -> Iterator[Any]:
         """One transaction: committed when the block ends, rolled back on an exception."""
-        import psycopg  # imported here so tests don't need it
-        from psycopg.rows import dict_row
+        from psycopg.rows import dict_row  # imported here so tests don't need it
+
+        if self.pool is not None:
+            # the pool commits when the block ends and rolls back on an exception
+            with self.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+                yield cur
+            return
+        import psycopg
 
         with (
             psycopg.connect(self.db_url, connect_timeout=self.connect_timeout) as conn,
@@ -68,6 +94,9 @@ class PostgresAccountStore:
     ) -> tuple[int, bool]:
         """Add an account if it's new; for an existing one only a missing name/note is filled in.
         Returns (account id, True if it was added)."""
+        platform = platform.strip().lower()
+        if platform not in ACCOUNT_PLATFORMS:
+            raise ValueError(f"unsupported platform {platform!r}, expected one of {ACCOUNT_PLATFORMS}")
         key = normalize_url(url)
         if not key:
             raise ValueError(f"invalid account URL: {url!r}")
@@ -80,7 +109,7 @@ class PostgresAccountStore:
                     name = COALESCE(accounts.name, excluded.name), note = COALESCE(accounts.note, excluded.note)
                 RETURNING id, (xmax = 0) AS inserted
                 """,
-                (platform.strip().lower(), key, name, note, status, source, added_at),
+                (platform, key, name, note, status, source, added_at),
             )
             row = cur.fetchone()
             return row["id"], row["inserted"]
@@ -94,28 +123,88 @@ class PostgresAccountStore:
             )
             return cur.rowcount > 0
 
+    def update_account(
+        self, account_id: int, *, status: str | None = None, name: str | None = None, note: str | None = None
+    ) -> dict[str, Any] | None:
+        """A person's edit: status (one of MANUAL_STATUSES), name or note. None leaves a field as it is, "" clears
+        name or note. Returns the account, or None if there is no such account. Raises PendingProposalError for a
+        status change while a proposal for the account is pending: that decision goes through the proposal."""
+        if status is not None and status not in MANUAL_STATUSES:
+            raise ValueError(f"status {status!r} can't be set by hand, expected one of {MANUAL_STATUSES}")
+        with self._cursor() as cur:
+            cur.execute("SELECT * FROM accounts WHERE id = %s FOR UPDATE", (account_id,))
+            account = cur.fetchone()
+            if account is None:
+                return None
+            if status is not None and status != account["status"]:
+                cur.execute(
+                    "SELECT id, kind FROM account_proposals WHERE account_id = %s AND status = 'pending' ORDER BY id LIMIT 1",
+                    (account_id,),
+                )
+                pending = cur.fetchone()
+                if pending:
+                    raise PendingProposalError(pending["id"], pending["kind"])
+            cur.execute(
+                """
+                UPDATE accounts SET
+                    status = COALESCE(%(status)s::text, status),
+                    status_changed_at = CASE WHEN %(status)s::text IS NOT NULL AND %(status)s::text <> status
+                                             THEN now() ELSE status_changed_at END,
+                    name = CASE WHEN %(name)s::text IS NULL THEN name ELSE NULLIF(%(name)s::text, '') END,
+                    note = CASE WHEN %(note)s::text IS NULL THEN note ELSE NULLIF(%(note)s::text, '') END
+                WHERE id = %(id)s RETURNING *
+                """,
+                {"status": status, "name": name, "note": note, "id": account_id},
+            )
+            return cur.fetchone()
+
+    # ------------------------------------------------------------------ readers' verdicts
+
+    def set_review_status(self, item_ids: list[int], status: str) -> list[int]:
+        """Record a reader's verdict on digest items. reviewed_at is set, or cleared when going back to 'pending'.
+        Returns the ids that exist (a replaced digest gives its pending items new ids)."""
+        if status not in REVIEW_STATUSES:
+            raise ValueError(f"unknown review status {status!r}, expected one of {REVIEW_STATUSES}")
+        if not item_ids:
+            return []
+        with self._cursor() as cur:
+            cur.execute(
+                """
+                UPDATE digest_items SET review_status = %(status)s,
+                    reviewed_at = CASE WHEN %(status)s = 'pending' THEN NULL
+                                       WHEN review_status = %(status)s THEN reviewed_at ELSE now() END
+                WHERE id = ANY(%(ids)s) RETURNING id
+                """,
+                {"status": status, "ids": list(item_ids)},
+            )
+            return sorted(r["id"] for r in cur.fetchall())
+
     # ------------------------------------------------------------------ what the review reads
 
-    def checks_since(self, since: date) -> list[dict[str, Any]]:
+    def checks_since(self, since: date, account_ids: list[int] | None = None) -> list[dict[str, Any]]:
+        """Account checks on or after `since`, optionally only for some accounts."""
         with self._cursor() as cur:
             cur.execute(
                 "SELECT account_id, checked_at, status, new_posts, relevant_posts, digest_items "
-                "FROM account_checks WHERE checked_at >= %s ORDER BY checked_at",
-                (since,),
+                "FROM account_checks WHERE checked_at >= %(since)s "
+                "AND (%(ids)s::bigint[] IS NULL OR account_id = ANY(%(ids)s::bigint[])) ORDER BY checked_at",
+                {"since": since, "ids": account_ids},
             )
             return cur.fetchall()
 
-    def reviewed_items_since(self, since: date) -> list[dict[str, Any]]:
-        """Digest items from digests on or after `since` that a reader selected or rejected."""
+    def reviewed_items_since(self, since: date, account_ids: list[int] | None = None) -> list[dict[str, Any]]:
+        """Digest items from digests on or after `since` that a reader selected or rejected (optionally only
+        for some accounts)."""
         with self._cursor() as cur:
             cur.execute(
                 """
                 SELECT i.account_id, i.url, i.review_status, i.story_title, d.digest_date
                 FROM digest_items i JOIN digests d ON d.id = i.digest_id
-                WHERE d.digest_date >= %s AND i.review_status <> 'pending'
+                WHERE d.digest_date >= %(since)s AND i.review_status <> 'pending'
+                    AND (%(ids)s::bigint[] IS NULL OR i.account_id = ANY(%(ids)s::bigint[]))
                 ORDER BY d.digest_date
                 """,
-                (since,),
+                {"since": since, "ids": account_ids},
             )
             return cur.fetchall()
 

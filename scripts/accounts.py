@@ -12,10 +12,8 @@
 import argparse
 import json
 
-import psycopg
-
 from harcerz_socjalny import config
-from harcerz_socjalny.accounts import ACCOUNT_STATUSES, PostgresAccountStore
+from harcerz_socjalny.accounts import ACCOUNT_STATUSES, REVIEW_STATUSES, PostgresAccountStore
 
 
 def show_proposal(p: dict) -> None:
@@ -47,7 +45,7 @@ def main() -> None:
     p.add_argument("status", choices=ACCOUNT_STATUSES)
     p = sub.add_parser("review")
     p.add_argument("item_id", type=int)
-    p.add_argument("verdict", choices=("selected", "rejected", "pending"))
+    p.add_argument("verdict", choices=REVIEW_STATUSES)
     args = parser.parse_args()
 
     store = PostgresAccountStore(config.SUPABASE_DB_URL)
@@ -70,13 +68,7 @@ def main() -> None:
         print("Updated." if store.set_status(args.account_id, args.status) else "No such account.")
     elif args.cmd == "review":
         # A stand-in for the front-end: record a reader's verdict on a digest item
-        with psycopg.connect(config.SUPABASE_DB_URL) as conn:
-            cur = conn.execute(
-                "UPDATE digest_items SET review_status = %s, reviewed_at = CASE WHEN %s = 'pending' THEN NULL ELSE now() END "
-                "WHERE id = %s",
-                (args.verdict, args.verdict, args.item_id),
-            )
-            print("Updated." if cur.rowcount else "No such digest item.")
+        print("Updated." if store.set_review_status([args.item_id], args.verdict) else "No such digest item.")
 
 
 if __name__ == "__main__":

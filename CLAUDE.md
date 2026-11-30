@@ -23,7 +23,8 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
 - Reading: `browser.py` (Playwright, persistent profile, per-post aria snapshots, stops at seen posts)
   -> `snapshot_filter.py` (strip clutter) -> `extract.py` (SMALL_MODEL -> `models.Post`); `reader.py` ties them per account.
 - `dedupe.py` keys (normalized URL + text hash). `analyze.py` triage + digest (LARGE_MODEL).
-- `publish.py` SupabasePublisher + local Outbox. `memory.py` local SQLite. `accounts.py` PostgresAccountStore.
+- `publish.py` SupabasePublisher + local Outbox. `memory.py` local SQLite. `accounts.py` PostgresAccountStore
+  (accounts, verdicts, proposal decisions; optional connection pool). `api_store.py` PostgresApiStore: the API's read queries.
 - Account review, `review.py`: rule-based clean-up + `discovery.py` (mentions + Serper search) -> proposals.
   The clean-up rules and per-account stats live in `stats.py` (no agent imports, shared with the upcoming API).
 - `models.py` Pydantic schemas for all structured output.
@@ -70,7 +71,8 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
   memory tests use a tmp SQLite file. tests/conftest.py blanks SUPABASE_DB_URL and SERPER_API_KEY and turns off tracing.
 - New behaviour gets tests in the same style. Run `uv run pytest` and `uv run ruff check` before reporting done.
 - SQL against the real Supabase is checked by scripts the user runs: scripts/try_publish.py (date 2000-01-01),
-  scripts/try_accounts.py (test accounts); both clean up after themselves.
+  scripts/try_accounts.py (test accounts), scripts/try_api.py (API store; `--store-url` for the restricted role);
+  all clean up after themselves.
 
 ## Working with the user
 - Never run the real agent yourself (browser/Facebook/LLM/Supabase writes): stop after tests pass and give the user

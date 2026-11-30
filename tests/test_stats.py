@@ -51,9 +51,9 @@ def test_review_reexports_the_rules():
     assert review.removal_reason is removal_reason
 
 
-def test_stats_imports_no_agent_code():
+def test_api_modules_import_no_agent_code():
     code = (
-        "import sys, harcerz_socjalny.stats, harcerz_socjalny.accounts; "
+        "import sys, harcerz_socjalny.stats, harcerz_socjalny.accounts, harcerz_socjalny.api_store; "
         "heavy = [m for m in ('langgraph', 'langchain', 'langsmith', 'playwright', 'httpx') if m in sys.modules]; "
         "print(','.join(heavy))"
     )
