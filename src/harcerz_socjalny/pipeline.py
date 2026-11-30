@@ -1,9 +1,9 @@
 """The daily run as a LangGraph graph:
 
     select_accounts -> read_accounts -> dedupe -> triage -> digest -> publish -> remember
-                                          \\__ (no new posts) ________________/
 
-Triage, digest and publish are placeholders for now (steps 9 and 10): each later step replaces one node's body.
+Every finished run publishes a digest, even without relevant posts ("no news"), so readers can see it ran.
+Publish is a placeholder for now (step 10): it writes a local JSON file.
 New posts are written to memory only in `remember`, after publishing, so a crashed run loses nothing:
 the posts are simply read again the next day.
 """
@@ -19,6 +19,7 @@ from langgraph.graph import END, START, StateGraph
 from langsmith import get_current_run_tree, traceable
 
 from . import config
+from .analyze import RECENT_STORY_DAYS, no_news_digest, triage_items, write_digest
 from .dedupe import drop_cross_duplicates
 from .memory import Memory
 from .reader import ReadResult, read_account
@@ -28,6 +29,8 @@ log = logging.getLogger(__name__)
 SUPPORTED_PLATFORMS = ["facebook"]
 
 Reader = Callable[..., ReadResult]
+Triager = Callable[[list[dict[str, Any]]], list[dict[str, Any]]]
+Writer = Callable[[list[dict[str, Any]], list[dict[str, Any]], str], dict[str, Any]]
 
 
 class PipelineState(TypedDict, total=False):
@@ -38,15 +41,25 @@ class PipelineState(TypedDict, total=False):
     reads: list[dict[str, Any]]  # {"account": row, "posts": [Post, ...]} for accounts read successfully
     account_stats: list[dict[str, Any]]
     errors: list[str]
-    items: list[dict[str, Any]]  # new posts (dicts from Memory.filter_unseen), later with "relevance"
+    items: list[dict[str, Any]]  # new posts (dicts from Memory.filter_unseen), after triage with "relevance"
+    relevant_items: int  # posts at or above the relevance threshold
     digest: dict[str, Any] | None
     published: bool
     published_to: str | None
 
 
-def build_graph(memory: Memory, *, reader: Reader = read_account, digest_dir: Path | None = None):
-    """Compile the pipeline. `reader` and `digest_dir` can be swapped in tests."""
+def build_graph(
+    memory: Memory,
+    *,
+    reader: Reader = read_account,
+    triager: Triager = triage_items,
+    writer: Writer = write_digest,
+    digest_dir: Path | None = None,
+    min_relevance: int | None = None,
+):
+    """Compile the pipeline. `reader`, `triager`, `writer` and `digest_dir` can be swapped in tests."""
     digest_dir = digest_dir or config.HARCERZ_DIGEST_DIR
+    min_relevance = config.HARCERZ_MIN_RELEVANCE if min_relevance is None else min_relevance
 
     def select_accounts(state: PipelineState) -> PipelineState:
         return {"accounts": memory.accounts_due(limit=state["limit"], platforms=SUPPORTED_PLATFORMS)}
@@ -81,25 +94,25 @@ def build_graph(memory: Memory, *, reader: Reader = read_account, digest_dir: Pa
             items += memory.filter_unseen(r["posts"], platform=acc["platform"], author=acc["name"] or acc["url"])
         return {"items": drop_cross_duplicates(items)}
 
-    def has_new_items(state: PipelineState) -> str:
-        return "triage" if state["items"] else "remember"
-
     def triage(state: PipelineState) -> PipelineState:
-        # Placeholder (step 9): keep everything, relevance unknown
-        return {"items": [{**it, "relevance": None} for it in state["items"]]}
+        return {"items": triager(state["items"]) if state["items"] else []}
 
     def digest(state: PipelineState) -> PipelineState:
-        # Placeholder (step 9): a plain list of the new posts, no model call
-        return {
-            "digest": {
-                "digest_date": state["digest_date"],
-                "stories": [],
-                "items": [
-                    {k: it.get(k) for k in ("platform", "author", "url", "posted_at", "text", "relevance")}
-                    for it in state["items"]
-                ],
-            }
-        }
+        relevant = [it for it in state["items"] if (it.get("relevance") or 0) >= min_relevance]
+        relevant.sort(key=lambda it: it["relevance"], reverse=True)
+        if relevant:
+            recent = memory.recent_stories(days=RECENT_STORY_DAYS, before=state["digest_date"])
+            result = writer(relevant, recent, state["digest_date"])
+        else:
+            stats = state.get("account_stats", [])
+            result = no_news_digest(
+                state["digest_date"],
+                accounts_selected=len(state.get("accounts", [])),
+                accounts_ok=sum(s["status"] == "ok" for s in stats),
+                new_items=len(state["items"]),
+                min_relevance=min_relevance,
+            )
+        return {"digest": result, "relevant_items": len(relevant)}
 
     def publish(state: PipelineState) -> PipelineState:
         # Placeholder (step 10): write a local JSON file instead of Supabase.
@@ -111,11 +124,14 @@ def build_graph(memory: Memory, *, reader: Reader = read_account, digest_dir: Pa
 
     def remember(state: PipelineState) -> PipelineState:
         published = state.get("published", False)
-        items = state.get("items", [])
-        if published:
-            items = [{**it, "published_on": state["digest_date"]} for it in items]
+        digest = state.get("digest") or {}
+        in_digest = {it["item_key"] for it in digest.get("items", [])} if published else set()
+        items = [
+            {**it, "published_on": state["digest_date"]} if it["item_key"] in in_digest else it
+            for it in state.get("items", [])
+        ]
         memory.remember_items(items)  # relevant or not: never analysed again
-        stories = (state.get("digest") or {}).get("stories") or []
+        stories = digest.get("stories") or []
         if published and stories:
             memory.remember_stories(state["digest_date"], stories)
         memory.finish_run(state["run_id"], "ok", run_stats(state))
@@ -127,7 +143,7 @@ def build_graph(memory: Memory, *, reader: Reader = read_account, digest_dir: Pa
     g.add_edge(START, "select_accounts")
     g.add_edge("select_accounts", "read_accounts")
     g.add_edge("read_accounts", "dedupe")
-    g.add_conditional_edges("dedupe", has_new_items, ["triage", "remember"])
+    g.add_edge("dedupe", "triage")
     g.add_edge("triage", "digest")
     g.add_edge("digest", "publish")
     g.add_edge("publish", "remember")
@@ -143,6 +159,7 @@ def run_stats(state: PipelineState) -> dict[str, Any]:
         "accounts_failed": sum(s["status"] != "ok" for s in stats),
         "posts_extracted": sum(s.get("posts_extracted", 0) for s in stats),
         "new_items": len(state.get("items", [])),
+        "relevant_items": state.get("relevant_items", 0),
         "published": state.get("published", False),
         "published_to": state.get("published_to"),
         "errors": state.get("errors", []),
@@ -165,6 +182,8 @@ def run_daily(
     *,
     memory_path: Path | None = None,
     reader: Reader = read_account,
+    triager: Triager = triage_items,
+    writer: Writer = write_digest,
     digest_dir: Path | None = None,
     today: date | None = None,
 ) -> dict[str, Any]:
@@ -175,7 +194,7 @@ def run_daily(
         run_id = memory.start_run(_trace_url(run_tree))
         if run_tree is not None:
             run_tree.add_metadata({"digest_date": digest_date, "run_id": run_id})
-        graph = build_graph(memory, reader=reader, digest_dir=digest_dir)
+        graph = build_graph(memory, reader=reader, triager=triager, writer=writer, digest_dir=digest_dir)
         try:
             state = graph.invoke(
                 {"run_id": run_id, "digest_date": digest_date, "limit": limit or config.HARCERZ_MAX_ACCOUNTS},

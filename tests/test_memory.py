@@ -96,3 +96,10 @@ def test_runs_log(mem):
     mem.finish_run(run_id, "ok", {"new_items": 3})
     run = mem.recent_runs()[0]
     assert run["status"] == "ok" and '"new_items": 3' in run["stats"]
+
+
+def test_recent_stories_counts_back_from_before(mem):
+    mem.remember_stories("2026-11-01", [{"title": "too old"}])
+    mem.remember_stories("2026-11-20", [{"title": "recent"}])
+    mem.remember_stories("2026-11-30", [{"title": "same day"}])
+    assert [s["title"] for s in mem.recent_stories(days=21, before="2026-11-30")] == ["recent"]

@@ -25,3 +25,5 @@ SMALL_MODEL = os.getenv("SMALL_MODEL", "openai:gpt-6-luna")
 MAX_SNAPSHOT_CHARS = int(os.getenv("MAX_SNAPSHOT_CHARS", "80000"))
 HARCERZ_DIGEST_DIR = _path("HARCERZ_DIGEST_DIR", "data/digests")
 HARCERZ_MAX_ACCOUNTS = int(os.getenv("HARCERZ_MAX_ACCOUNTS", "50"))
+HARCERZ_FOCUS_FILE = _path("HARCERZ_FOCUS_FILE", "config/focus.md")
+HARCERZ_MIN_RELEVANCE = int(os.getenv("HARCERZ_MIN_RELEVANCE", "8"))  # posts below this score stay out of the digest

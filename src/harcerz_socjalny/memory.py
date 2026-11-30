@@ -249,8 +249,9 @@ class Memory:
         self.db.commit()
 
     def recent_stories(self, days: int = 21, before: str | date | None = None) -> list[dict[str, Any]]:
-        """Stories from the last `days` days (optionally only before a given date), newest first."""
-        since = (date.today() - timedelta(days=days)).isoformat()
+        """Stories from the `days` days before `before` (default: up to today, inclusive), newest first."""
+        ref = date.fromisoformat(str(before)) if before else date.today()
+        since = (ref - timedelta(days=days)).isoformat()
         sql = "SELECT digest_date, title, summary FROM stories WHERE digest_date >= ?"
         args: list[Any] = [since]
         if before:
