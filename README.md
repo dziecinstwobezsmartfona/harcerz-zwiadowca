@@ -6,7 +6,7 @@ A local AI agent for the Polish NGO **Dzieciństwo Bez Smartfona** ("Smartphone-
 Once a day it reads the social media accounts the foundation follows (Facebook for now), keeps only posts it has
 not seen before, scores how relevant they are to the foundation's mission, and writes a short daily digest
 **in Polish**: the main stories, why they matter, and ideas for articles or posts. The digest is published to
-Supabase, where the foundation's front-end shows it. Readers' verdicts on the posts flow back and help the agent
+Supabase, which serves as a backend Postgres database for the foundation's front-end. Readers' verdicts on the posts flow back and help the agent
 decide which accounts are worth following, and it proposes new ones it finds.
 
 The name means "social scout" (*harcerz* is a scout).
