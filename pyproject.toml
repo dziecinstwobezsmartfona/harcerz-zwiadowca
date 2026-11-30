@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Local AI agent that reads tracked social media accounts and publishes a daily digest for the NGO Dzieciństwo Bez Smartfona"
 readme = "README.md"
 authors = [
-    { name = "strixaestas", email = "maciej.piskorski@proton.me" }
+    { name = "strixaestas" }
 ]
 requires-python = ">=3.12"
 dependencies = [

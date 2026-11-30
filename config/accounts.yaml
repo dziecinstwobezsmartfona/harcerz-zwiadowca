@@ -1,4 +1,4 @@
-# Accounts the agent is scouting. Load them with:  uv run python scripts/import_accounts.py
+# Example accounts for the agent. Load them with:  uv run python scripts/import_accounts.py
 # Re-importing is safe: existing accounts are kept (with their status), new ones are added.
 #
 # available platforms: facebook (other platforms to be added later)
