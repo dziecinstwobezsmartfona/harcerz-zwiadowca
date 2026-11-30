@@ -1,8 +1,11 @@
 """Check the API store SQL (api_store.py and the new writes in accounts.py) end to end, then delete the test rows.
 
     uv run python scripts/try_api.py [--keep] [--store-url URL]
+    uv run python scripts/try_api.py --seed-only     # only the test rows, e.g. to curl a local `uv run harcerz-api`
+    uv run python scripts/try_api.py --cleanup       # only delete the test rows
 
 Set-up (with SUPABASE_DB_URL, the owner): a test account and a test digest dated 2000-01-01 with three items.
+The test account is 'paused', so a scheduled agent run never tries to read it.
 Then, through PostgresApiStore: summary -> digests list and detail -> items filters and pagination -> verdicts
 (set, idempotent, back to pending, missing ids, reviewed_since) -> accounts with stats -> manual edits, blocked
 while a proposal is pending -> proposals list, detail and decision -> manual add.
@@ -54,21 +57,39 @@ def cleanup(conn) -> None:
     conn.execute("DELETE FROM accounts WHERE url LIKE %s", (PREFIX + "%",))  # checks and proposals go with them
 
 
+def seed(conn) -> tuple[int, int, list[int]]:
+    """Fresh test rows (old ones deleted first): returns (account id, digest id, item ids)."""
+    cleanup(conn)
+    account_id = conn.execute(
+        "INSERT INTO accounts (platform, url, name, status, source) VALUES ('facebook', %s, 'Test API', 'paused', 'manual') RETURNING id",
+        (ACCOUNT,),
+    ).fetchone()[0]
+    SupabasePublisher(config.SUPABASE_DB_URL)(publication())
+    digest_id = conn.execute("SELECT id FROM digests WHERE digest_date = %s", (TEST_DATE,)).fetchone()[0]
+    item_ids = [r[0] for r in conn.execute("SELECT id FROM digest_items WHERE digest_id = %s ORDER BY id", (digest_id,))]
+    return account_id, digest_id, item_ids
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--keep", action="store_true", help="leave the test rows in Supabase")
     parser.add_argument("--store-url", help="connection string for the store (default: SUPABASE_DB_URL)")
+    only = parser.add_mutually_exclusive_group()
+    only.add_argument("--seed-only", action="store_true", help="create the test rows and exit (no checks, no clean-up)")
+    only.add_argument("--cleanup", action="store_true", help="only delete the test rows")
     args = parser.parse_args()
 
     store = PostgresApiStore(args.store_url or config.SUPABASE_DB_URL)
     with psycopg.connect(config.SUPABASE_DB_URL, autocommit=True) as owner:
-        cleanup(owner)
-        account_id = owner.execute(
-            "INSERT INTO accounts (platform, url, name, source) VALUES ('facebook', %s, 'Test API', 'manual') RETURNING id",
-            (ACCOUNT,),
-        ).fetchone()[0]
-        SupabasePublisher(config.SUPABASE_DB_URL)(publication())
-        print("0. set-up: account", account_id)
+        if args.cleanup:
+            cleanup(owner)
+            print("test rows deleted")
+            return
+        account_id, digest_id, item_ids = seed(owner)
+        print(f"0. set-up: account {account_id} (paused), digest {digest_id} ({TEST_DATE}), items {item_ids}")
+        if args.seed_only:
+            print("left in Supabase; delete with --cleanup")
+            return
         try:
             check(store, PostgresApiStore(config.SUPABASE_DB_URL), account_id, args.store_url)
         finally:

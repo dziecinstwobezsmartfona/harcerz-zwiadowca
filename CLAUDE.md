@@ -74,7 +74,8 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
   memory tests use a tmp SQLite file. tests/conftest.py blanks SUPABASE_DB_URL and SERPER_API_KEY and turns off tracing.
 - New behaviour gets tests in the same style. Run `uv run pytest` and `uv run ruff check` before reporting done.
 - SQL against the real Supabase is checked by scripts the user runs: scripts/try_publish.py (date 2000-01-01),
-  scripts/try_accounts.py (test accounts), scripts/try_api.py (API store; `--store-url` for the restricted role);
+  scripts/try_accounts.py (test accounts), scripts/try_api.py (API store; `--store-url` for the restricted role; `--seed-only` / `--cleanup`),
+  scripts/try_api_http.py (a running API over HTTP, local or deployed);
   all clean up after themselves.
 
 ## Working with the user
