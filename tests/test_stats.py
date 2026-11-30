@@ -53,7 +53,7 @@ def test_review_reexports_the_rules():
 
 def test_api_modules_import_no_agent_code():
     code = (
-        "import sys, harcerz_socjalny.stats, harcerz_socjalny.accounts, harcerz_socjalny.api_store; "
+        "import sys, harcerz_socjalny.stats, harcerz_socjalny.accounts, harcerz_socjalny.api; "
         "heavy = [m for m in ('langgraph', 'langchain', 'langsmith', 'playwright', 'httpx') if m in sys.modules]; "
         "print(','.join(heavy))"
     )

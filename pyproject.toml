@@ -16,6 +16,7 @@ dependencies = [
 
 [project.scripts]
 harcerz-socjalny = "harcerz_socjalny:main"
+harcerz-api = "harcerz_socjalny.api:main"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]

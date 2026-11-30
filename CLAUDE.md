@@ -14,6 +14,7 @@ uv run ruff check                               # lint (must stay clean; CI runs
 uv run harcerz-socjalny [--limit N]             # daily run
 uv run harcerz-socjalny --review-accounts [--no-cleanup] [--no-discovery] [--max-candidates N] [--dry-run]
 uv run python scripts/accounts.py ...           # accept/dismiss proposals, manage accounts (until the front-end does it)
+uv run harcerz-api                              # HTTP API for the DBS admin panel and downstream agents (PORT, default 8000)
 scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/uninstall_schedule.sh removes them
 ```
 
@@ -28,6 +29,8 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
 - Account review, `review.py`: rule-based clean-up + `discovery.py` (mentions + Serper search) -> proposals.
   The clean-up rules and per-account stats live in `stats.py` (no agent imports, shared with the upcoming API).
 - `models.py` Pydantic schemas for all structured output.
+- HTTP API (deployed on Railway, separate from the agent): `api.py` FastAPI app (bearer tokens per client, ro/rw)
+  -> `api_store.py`; `api_schemas.py` is the /v1 contract. It must not import agent code.
 - Storage: `data/` (gitignored) holds memory.db, browser-profile, outbox, debug. `sql/schema.sql` = Supabase tables.
   `config/focus.md` = the foundation's focus (Polish, edited by the user, fed to the models). `config/accounts.yaml` = seed list only.
 

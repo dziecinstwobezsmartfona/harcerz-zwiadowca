@@ -34,3 +34,7 @@ HARCERZ_REVIEW_WINDOW_DAYS = int(os.getenv("HARCERZ_REVIEW_WINDOW_DAYS", "28")) 
 HARCERZ_REVIEW_MIN_CHECKS = int(os.getenv("HARCERZ_REVIEW_MIN_CHECKS", "7"))  # checks needed before judging an account
 HARCERZ_DISCOVERY_MAX_CANDIDATES = int(os.getenv("HARCERZ_DISCOVERY_MAX_CANDIDATES", "10"))  # browser visits per review
 SERPER_API_KEY = os.getenv("SERPER_API_KEY") or None  # web search for discovery (serper.dev); without it: snowball only
+
+# HTTP API (api.py), deployed separately; uses SUPABASE_DB_URL too
+HARCERZ_API_TOKENS = os.getenv("HARCERZ_API_TOKENS", "")  # "client:scope:token,..." with scope ro or rw (parsed in api.py)
+HARCERZ_API_POOL_MAX = int(os.getenv("HARCERZ_API_POOL_MAX", "4"))  # pooled DB connections (the pooler has a small limit)

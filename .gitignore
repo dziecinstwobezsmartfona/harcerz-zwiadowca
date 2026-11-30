@@ -11,5 +11,5 @@ wheels/
 .venv
 
 .env
-
 data/
+docs/
