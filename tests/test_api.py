@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from harcerz_socjalny import config
+from harcerz_socjalny.accounts import DECISIONS, PendingProposalError
 from harcerz_socjalny.api import Client, create_app, decode_cursor, encode_cursor, parse_tokens
 from harcerz_socjalny.api_store import _page
 
@@ -100,6 +101,60 @@ class FakeApiStore:
         self.calls.append(("find_proposals", status, kind))
         rows = [p for p in self.proposals if (kind is None or p["kind"] == kind) and (after is None or p["id"] > after)]
         return _page(rows[: limit + 1], limit, lambda r: r["id"])
+
+    def get_proposal(self, proposal_id):
+        return next((p for p in self.proposals if p["id"] == proposal_id), None)
+
+    def get_items(self, ids):
+        return [i for i in self.items if i["id"] in ids]
+
+    def find_account(self, account_id):
+        return next((a for a in self.accounts if a["id"] == account_id), None)
+
+    # writes, with the same rules as PostgresAccountStore
+
+    def set_review_status(self, ids, status):
+        self.calls.append(("set_review_status", ids, status))
+        updated = []
+        for i in self.items:
+            if i["id"] in ids:
+                i["reviewed_at"] = None if status == "pending" else i["reviewed_at"] if i["review_status"] == status else NOW
+                i["review_status"] = status
+                updated.append(i["id"])
+        return sorted(updated)
+
+    def decide(self, proposal_id, accept):
+        p = self.get_proposal(proposal_id)
+        if p is None or p["status"] != "pending":
+            return None
+        p.update(status="accepted" if accept else "dismissed", decided_at=NOW)
+        new_status = DECISIONS[(p["kind"], accept)]
+        if new_status:
+            p["account_status"] = new_status
+        return {**p, "account_status": new_status}
+
+    def add_account(self, platform, url, *, name=None, note=None):
+        if "facebook.com/" not in url:
+            raise ValueError(f"invalid account URL: {url!r}")
+        existing = next((a for a in self.accounts if a["url"] == url), None)
+        if existing:
+            return existing["id"], False
+        new = account(max(a["id"] for a in self.accounts) + 1, url=url, name=name, note=note)
+        self.accounts.append(new)
+        return new["id"], True
+
+    def update_account(self, account_id, *, status=None, name=None, note=None):
+        a = self.find_account(account_id)
+        if a is None:
+            return None
+        if status is not None and status != a["status"] and a["pending_proposal"]:
+            raise PendingProposalError(a["pending_proposal"]["id"], a["pending_proposal"]["kind"])
+        if status is not None:
+            a["status"] = status
+        for field, value in (("name", name), ("note", note)):
+            if value is not None:
+                a[field] = value or None
+        return a
 
 
 @pytest.fixture
@@ -249,3 +304,73 @@ def test_actor_is_logged_not_required(api, caplog):
     assert any("client=dbs-strona actor=redaktor@example.org" in r.getMessage() for r in caplog.records)
     assert not any(RW in r.getMessage() for r in caplog.records), "tokens never reach the log"
 
+
+
+# ---------------------------------------------------------------- writes
+
+
+def send(api, method, path, body, token=RW):
+    return api.request(method, path, json=body, headers={"Authorization": f"Bearer {token}"})
+
+
+def test_writes_need_an_rw_token(api, store):
+    writes = [("PATCH", "/v1/items/1", {"review_status": "selected"}),
+              ("POST", "/v1/items/review", {"ids": [1], "review_status": "selected"}),
+              ("POST", "/v1/proposals/7/decision", {"accept": True}), ("POST", "/v1/accounts", {"url": "https://facebook.com/x"}),
+              ("PATCH", "/v1/accounts/1", {"name": "X"})]
+    for method, path, body in writes:
+        assert send(api, method, path, body, token=RO).status_code == 403, path
+        assert send(api, method, path, body, token=None).status_code == 401, path
+    assert not any(c[0] == "set_review_status" for c in store.calls)
+    assert store.items[0]["review_status"] == "pending"
+
+
+def test_review_item_sets_and_reverts(api, store):
+    r = send(api, "PATCH", "/v1/items/1", {"review_status": "selected"})
+    assert r.status_code == 200 and r.json()["review_status"] == "selected" and r.json()["reviewed_at"]
+    r = send(api, "PATCH", "/v1/items/1", {"review_status": "pending"})
+    assert r.json()["review_status"] == "pending" and r.json()["reviewed_at"] is None
+    assert send(api, "PATCH", "/v1/items/99", {"review_status": "selected"}).status_code == 404
+    assert send(api, "PATCH", "/v1/items/1", {"review_status": "maybe"}).status_code == 422
+
+
+def test_bulk_review_reports_missing(api, store):
+    r = send(api, "POST", "/v1/items/review", {"ids": [3, 1, 99, 1], "review_status": "rejected"})
+    assert r.status_code == 200 and r.json() == {"updated": [1, 3], "missing": [99]}
+    assert store.calls[-1] == ("set_review_status", [1, 3, 99], "rejected")
+    assert send(api, "POST", "/v1/items/review", {"ids": [], "review_status": "rejected"}).status_code == 422
+    assert send(api, "POST", "/v1/items/review", {"ids": list(range(201)), "review_status": "rejected"}).status_code == 422
+
+
+def test_proposal_decision(api, store):
+    r = send(api, "POST", "/v1/proposals/8/decision", {"accept": True})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "accepted" and body["decided_at"] and body["account"]["status"] == DECISIONS[("add", True)]
+    r = send(api, "POST", "/v1/proposals/8/decision", {"accept": False})
+    assert r.status_code == 409 and "accepted" in r.json()["detail"]
+    assert send(api, "POST", "/v1/proposals/99/decision", {"accept": True}).status_code == 404
+    assert send(api, "POST", "/v1/proposals/7/decision", {}).status_code == 422
+
+
+def test_add_account(api, store):
+    r = send(api, "POST", "/v1/accounts", {"url": "https://facebook.com/nowe", "name": "Nowe", "note": ""})
+    assert r.status_code == 201
+    assert r.json()["url"] == "https://facebook.com/nowe" and r.json()["status"] == "active" and r.json()["note"] is None
+    r = send(api, "POST", "/v1/accounts", {"url": "https://facebook.com/acc-1"})
+    assert r.status_code == 409 and r.json()["account"]["id"] == 1 and r.json()["detail"]
+    assert send(api, "POST", "/v1/accounts", {"url": "not a url"}).status_code == 422
+    assert send(api, "POST", "/v1/accounts", {"platform": "tiktok", "url": "https://tiktok.com/@x"}).status_code == 422
+    assert send(api, "POST", "/v1/accounts", {"url": ""}).status_code == 422
+
+
+def test_edit_account(api, store):
+    r = send(api, "PATCH", "/v1/accounts/1", {"status": "removed", "note": "Nieaktywne"})
+    assert r.status_code == 200 and r.json()["status"] == "removed" and r.json()["note"] == "Nieaktywne"
+    r = send(api, "PATCH", "/v1/accounts/1", {"status": "active", "note": ""})
+    assert r.json()["status"] == "active" and r.json()["note"] is None and r.json()["name"] == "Konto 1"
+    r = send(api, "PATCH", "/v1/accounts/2", {"status": "active"})
+    assert r.status_code == 409 and r.json()["proposal"] == {"id": 7, "kind": "remove"}
+    assert send(api, "PATCH", "/v1/accounts/2", {"name": "Nowa nazwa"}).status_code == 200, "name edits are fine"
+    assert send(api, "PATCH", "/v1/accounts/1", {"status": "rejected"}).status_code == 422, "not a manual status"
+    assert send(api, "PATCH", "/v1/accounts/99", {"name": "X"}).status_code == 404

@@ -29,16 +29,28 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from . import config
-from .accounts import proposal_outcome
+from .accounts import PendingProposalError, proposal_outcome
 from .api_schemas import (
+    Account,
+    AccountConflict,
     AccountDetail,
+    AccountEdit,
     AccountPage,
     AccountSource,
     AccountStatus,
+    BulkReview,
+    BulkReviewResult,
+    Conflict,
+    Decision,
     Digest,
     DigestPage,
     Health,
+    Item,
     ItemPage,
+    ItemReview,
+    NewAccount,
+    Proposal,
+    ProposalConflict,
     ProposalKind,
     ProposalPage,
     ReviewStatus,
@@ -259,6 +271,65 @@ def list_proposals(
     return page_out(page, proposal_out)
 
 
+# ---------------------------------------------------------------- writes (rw tokens only)
+
+w1 = APIRouter(prefix="/v1", dependencies=[Depends(require_write)], responses={403: {"description": "Read-only token"}})
+
+
+@w1.patch("/items/{item_id}", response_model=Item, summary="Set the verdict on one item",
+          responses={404: {"description": "No such item (its digest may have been replaced: reload it)"}})
+def review_item(item_id: int, body: ItemReview, store: Store):
+    if not store.set_review_status([item_id], body.review_status):
+        raise HTTPException(404, "no such item; reload the digest")
+    return store.get_items([item_id])[0]
+
+
+@w1.post("/items/review", response_model=BulkReviewResult, summary="Set the verdict on many items at once")
+def review_items(body: BulkReview, store: Store):
+    ids = sorted(set(body.ids))
+    updated = store.set_review_status(ids, body.review_status)
+    return {"updated": updated, "missing": sorted(set(ids) - set(updated))}
+
+
+@w1.post("/proposals/{proposal_id}/decision", response_model=Proposal, summary="Accept or dismiss a pending proposal",
+         responses={404: {"description": "No such proposal"}, 409: {"model": Conflict, "description": "Already decided"}})
+def decide_proposal(proposal_id: int, body: Decision, store: Store):
+    if store.decide(proposal_id, body.accept) is None:
+        existing = store.get_proposal(proposal_id)
+        if existing is None:
+            raise HTTPException(404, "no such proposal")
+        raise HTTPException(409, f"proposal already {existing['status']}")
+    return proposal_out(store.get_proposal(proposal_id))
+
+
+@w1.post("/accounts", response_model=Account, status_code=201, summary="Add an account by hand (active, source manual)",
+         responses={409: {"model": AccountConflict, "description": "The account already exists (restore it with PATCH)"}})
+def add_account(body: NewAccount, store: Store):
+    try:
+        account_id, inserted = store.add_account(body.platform, body.url, name=body.name or None, note=body.note or None)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    account = store.find_account(account_id)
+    if not inserted:
+        conflict = AccountConflict(detail="account already exists", account=account)
+        return JSONResponse(conflict.model_dump(mode="json"), status_code=409)
+    return account
+
+
+@w1.patch("/accounts/{account_id}", response_model=Account, summary="Change an account's status, name or note",
+          responses={404: {"description": "No such account"},
+                     409: {"model": ProposalConflict, "description": "A pending proposal decides the status"}})
+def edit_account(account_id: int, body: AccountEdit, store: Store):
+    try:
+        updated = store.update_account(account_id, status=body.status, name=body.name, note=body.note)
+    except PendingProposalError as e:
+        conflict = ProposalConflict(detail="decide the pending proposal instead", proposal={"id": e.proposal_id, "kind": e.kind})
+        return JSONResponse(conflict.model_dump(mode="json"), status_code=409)
+    if updated is None:
+        raise HTTPException(404, "no such account")
+    return store.find_account(account_id)
+
+
 # ---------------------------------------------------------------- the app
 
 
@@ -324,6 +395,7 @@ def create_app(store: PostgresApiStore | None = None, tokens: dict[str, Client] 
         return {"status": "ok", "version": os.getenv("RAILWAY_GIT_COMMIT_SHA")}
 
     app.include_router(v1)
+    app.include_router(w1)
     return app
 
 

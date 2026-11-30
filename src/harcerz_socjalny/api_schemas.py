@@ -203,3 +203,53 @@ class AccountDetail(Account):
     checks: list[AccountCheck] = Field(description="Checks in the review window, newest first")
     items: list[Item] = Field(description="The account's latest digest items")
     proposals: list[Proposal] = Field(description="All proposals for the account, newest first")
+
+
+# ---------------------------------------------------------------- writes (rw tokens only)
+
+
+class ItemReview(BaseModel):
+    review_status: ReviewStatus = Field(description="pending clears reviewed_at; repeating a verdict keeps it")
+
+
+class BulkReview(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=200)
+    review_status: ReviewStatus
+
+
+class BulkReviewResult(BaseModel):
+    """Items that no longer exist (a digest replaced the same day re-creates its pending items) are in `missing`."""
+
+    updated: list[int]
+    missing: list[int]
+
+
+class Decision(BaseModel):
+    accept: bool
+
+
+class NewAccount(BaseModel):
+    platform: Platform = "facebook"
+    url: str = Field(min_length=1, max_length=500, description="Normalized before saving (e.g. facebook.com/<name>)")
+    name: str | None = Field(None, max_length=200)
+    note: str | None = Field(None, max_length=2000)
+
+
+class AccountEdit(BaseModel):
+    """Omitted fields stay as they are; "" clears name or note. Removing an account is status "removed"."""
+
+    status: ManualStatus | None = None
+    name: str | None = Field(None, max_length=200)
+    note: str | None = Field(None, max_length=2000)
+
+
+class Conflict(BaseModel):
+    detail: str
+
+
+class AccountConflict(Conflict):
+    account: Account
+
+
+class ProposalConflict(Conflict):
+    proposal: PendingProposalRef

@@ -212,14 +212,18 @@ class PostgresApiStore(PostgresAccountStore):
         page.rows = self.with_performance(page.rows)
         return page
 
-    def get_account(self, account_id: int, items_limit: int = 50) -> dict[str, Any] | None:
-        """One account with its stats, its checks in the review window, its latest items and all its proposals."""
+    def find_account(self, account_id: int) -> dict[str, Any] | None:
+        """One account with its stats (see with_performance), or None."""
         with self._cursor() as cur:
             cur.execute("SELECT * FROM accounts WHERE id = %s", (account_id,))
             account = cur.fetchone()
+        return None if account is None else self.with_performance([account])[0]
+
+    def get_account(self, account_id: int, items_limit: int = 50) -> dict[str, Any] | None:
+        """One account with its stats, its checks in the review window, its latest items and all its proposals."""
+        account = self.find_account(account_id)
         if account is None:
             return None
-        account = self.with_performance([account])[0]
         since = date.today() - timedelta(days=config.HARCERZ_REVIEW_WINDOW_DAYS)
         with self._cursor() as cur:
             cur.execute(
