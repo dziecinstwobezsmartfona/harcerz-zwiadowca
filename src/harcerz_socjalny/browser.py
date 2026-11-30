@@ -161,7 +161,7 @@ def snapshot_account(
                 _expand_see_more(post, page)
                 raw = post.aria_snapshot(timeout=10_000)
                 raw_chars += len(raw)
-                cleaned = clean_post_snapshot(raw, platform)
+                cleaned = clean_post_snapshot(raw, platform, own_account=url)
                 if len(cleaned) < 40:  # empty spacer blocks in the feed
                     continue
                 raw_parts.append(raw)
@@ -172,7 +172,7 @@ def snapshot_account(
                 raw = _root(page).aria_snapshot(timeout=20_000)
                 raw_chars = len(raw)
                 raw_parts = [raw]
-                snap.fallback = clean_post_snapshot(raw, platform, max_chars=config.MAX_SNAPSHOT_CHARS)
+                snap.fallback = clean_post_snapshot(raw, platform, max_chars=config.MAX_SNAPSHOT_CHARS, own_account=url)
 
             sent = snap.fallback or "\n\n".join(c.text for c in snap.chunks)
             _save_debug(page, url, "\n\n".join(raw_parts), sent)

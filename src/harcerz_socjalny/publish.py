@@ -4,7 +4,8 @@ If Supabase can't be reached, the digest is written to the outbox (one JSON file
 on a later run, oldest first. A queued digest counts as published: it will reach readers, just later.
 
 One digest per day (digests.digest_date is unique). A second run on the same day replaces the digest,
-unless it has no news: a "no news" digest never replaces one that already exists.
+unless it has no news: a "no news" digest never replaces one that already exists. Items a reader already
+selected or rejected survive a replacement. The run's account checks are always stored (account_checks).
 """
 
 import json
@@ -71,14 +72,38 @@ def item_rows(publication: dict[str, Any]) -> list[dict[str, Any]]:
         urls.add(url)
         row = {k: it.get(k) for k in ITEM_FIELDS}
         row["platform"] = row["platform"] or "unknown"
+        row["account_url"] = it.get("account_url")  # links the item to its account in Supabase
         row["posted_at"] = _timestamp(row["posted_at"])
         row["relevance"] = _relevance(row["relevance"])
         rows.append(row)
     return rows
 
 
+CHECK_STATUSES = ("ok", "blocked", "error")
+
+
+def check_rows(publication: dict[str, Any]) -> list[dict[str, Any]]:
+    """The account_checks rows. Older outbox files have none."""
+    rows = []
+    for c in publication.get("account_checks") or []:
+        if not c.get("account_url") or not c.get("checked_at"):
+            continue
+        rows.append(
+            {
+                "platform": c.get("platform") or "facebook",
+                "account_url": c["account_url"],
+                "checked_at": c["checked_at"],
+                "status": c.get("status") if c.get("status") in CHECK_STATUSES else "error",
+                "new_posts": int(c.get("new_posts") or 0),
+                "relevant_posts": int(c.get("relevant_posts") or 0),
+                "digest_items": int(c.get("digest_items") or 0),
+            }
+        )
+    return rows
+
+
 class SupabasePublisher:
-    """Writes one digest and its items in a single transaction."""
+    """Writes one digest, its items and the run's account checks in a single transaction."""
 
     def __init__(self, db_url: str | None, connect_timeout: int = 15):
         self.db_url = db_url
@@ -92,6 +117,18 @@ class SupabasePublisher:
 
         row = digest_row(publication)
         with psycopg.connect(self.db_url, connect_timeout=self.connect_timeout) as conn, conn.cursor() as cur:
+            # The checks are stored even when the digest itself is kept: the review needs every run
+            checks = check_rows(publication)
+            if checks:
+                cur.executemany(
+                    """
+                    INSERT INTO account_checks (account_id, checked_at, status, new_posts, relevant_posts, digest_items)
+                    SELECT a.id, %(checked_at)s, %(status)s, %(new_posts)s, %(relevant_posts)s, %(digest_items)s
+                    FROM accounts a WHERE a.platform = %(platform)s AND a.url = %(account_url)s
+                    ON CONFLICT (account_id, checked_at) DO NOTHING
+                    """,
+                    checks,
+                )
             cur.execute("SELECT id FROM digests WHERE digest_date = %(digest_date)s FOR UPDATE", row)
             existing = cur.fetchone()
             if existing and not has_news(publication):
@@ -107,7 +144,8 @@ class SupabasePublisher:
                     """,
                     {**row, "id": digest_id},
                 )
-                cur.execute("DELETE FROM digest_items WHERE digest_id = %s", (digest_id,))
+                # Items a reader already selected or rejected stay: their verdict is the feedback
+                cur.execute("DELETE FROM digest_items WHERE digest_id = %s AND review_status = 'pending'", (digest_id,))
             else:
                 cur.execute(
                     """
@@ -123,10 +161,13 @@ class SupabasePublisher:
             if items:
                 cur.executemany(
                     """
-                    INSERT INTO digest_items
-                        (digest_id, platform, author, url, posted_at, excerpt, category, relevance, story_title)
-                    VALUES (%(digest_id)s, %(platform)s, %(author)s, %(url)s, %(posted_at)s, %(excerpt)s,
+                    INSERT INTO digest_items (digest_id, account_id, platform, author, url, posted_at, excerpt,
+                        category, relevance, story_title)
+                    VALUES (%(digest_id)s,
+                        (SELECT id FROM accounts WHERE platform = %(platform)s AND url = %(account_url)s),
+                        %(platform)s, %(author)s, %(url)s, %(posted_at)s, %(excerpt)s,
                         %(category)s, %(relevance)s, %(story_title)s)
+                    ON CONFLICT (digest_id, url) DO NOTHING
                     """,
                     items,
                 )

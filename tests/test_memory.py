@@ -103,3 +103,46 @@ def test_recent_stories_counts_back_from_before(mem):
     mem.remember_stories("2026-11-20", [{"title": "recent"}])
     mem.remember_stories("2026-11-30", [{"title": "same day"}])
     assert [s["title"] for s in mem.recent_stories(days=21, before="2026-11-30")] == ["recent"]
+
+
+def test_sync_accounts_mirrors_supabase(mem):
+    mem.add_account("facebook", "https://facebook.com/old")
+    kept, _ = mem.add_account("facebook", "https://facebook.com/kept")
+    mem.mark_checked(kept, ok=False)
+    synced = mem.sync_accounts([
+        {"platform": "facebook", "url": "https://www.facebook.com/kept/", "name": "Kept", "status": "paused",
+         "source": "seed", "note": None},
+        {"platform": "facebook", "url": "https://facebook.com/new", "name": "New", "status": "active",
+         "source": "discovered", "note": None, "added_at": "2026-11-30T10:00:00+00:00"},
+    ])
+    accounts = {a["url"]: a for a in mem.list_accounts()}
+    assert synced == 2
+    assert accounts["https://facebook.com/old"]["status"] == "removed"
+    assert accounts["https://facebook.com/kept"]["status"] == "paused"
+    assert accounts["https://facebook.com/kept"]["fail_count"] == 1  # local check data survives
+    assert accounts["https://facebook.com/kept"]["id"] == kept
+    assert accounts["https://facebook.com/new"]["source"] == "discovered"
+
+
+def test_sync_with_no_remote_accounts_changes_nothing(mem):
+    mem.add_account("facebook", "https://facebook.com/a")
+    assert mem.sync_accounts([]) == 0
+    assert mem.list_accounts()[0]["status"] == "active"
+
+
+def test_mentions_keep_account_links_only(mem):
+    item = {
+        "item_key": "https://facebook.com/a/posts/1", "platform": "facebook", "relevance": 9,
+        "account_url": "https://facebook.com/a",
+        "mentioned_accounts": [
+            {"name": "Fundacja B", "url": "https://www.facebook.com/FundacjaB"},
+            {"name": "No link", "url": None},
+            {"name": "Myself", "url": "https://facebook.com/A"},
+        ],
+        "shared_from": {"name": "C", "url": "https://www.facebook.com/cfund/posts/pfbid9"},
+    }
+    assert mem.remember_mentions("2026-11-30", [item]) == 2
+    assert mem.remember_mentions("2026-11-30", [item]) == 2  # stored once (ON CONFLICT DO NOTHING)
+    rows = mem.recent_mentions("2026-11-01")
+    assert sorted(r["account_url"] for r in rows) == ["https://facebook.com/FundacjaB", "https://facebook.com/cfund"]
+    assert mem.recent_mentions("2026-12-01") == []

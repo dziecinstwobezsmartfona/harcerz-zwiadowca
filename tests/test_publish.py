@@ -9,6 +9,7 @@ from harcerz_socjalny.publish import (
     Outbox,
     PublishError,
     SupabasePublisher,
+    check_rows,
     digest_row,
     flush_outbox,
     item_rows,
@@ -133,3 +134,27 @@ def test_fallback_publishes_after_flushing(tmp_path):
     result = publish_with_fallback(publication("2026-11-30"), 2, rec, box)
     assert rec.sent == ["2026-11-29", "2026-11-30"]
     assert result.published_to == "supabase" and result.outcome == "inserted" and result.flushed
+
+
+def test_item_rows_carry_the_account_url():
+    (row,) = item_rows(publication(items=[item("https://fb.com/p/1", account_url="https://facebook.com/page-a")]))
+    assert row["account_url"] == "https://facebook.com/page-a"
+
+
+def test_check_rows_clean_values_and_skip_incomplete():
+    pub = publication()
+    pub["account_checks"] = [
+        {"platform": "facebook", "account_url": "https://facebook.com/a", "checked_at": "2026-11-30T08:00:00+00:00",
+         "status": "ok", "new_posts": 3, "relevant_posts": 1, "digest_items": 1},
+        {"account_url": "https://facebook.com/b", "checked_at": "2026-11-30T08:01:00+00:00", "status": "weird"},
+        {"account_url": "https://facebook.com/c"},  # no time: can't be a row
+    ]
+    a, b = check_rows(pub)
+    assert a["new_posts"] == 3 and a["status"] == "ok"
+    assert b == {"platform": "facebook", "account_url": "https://facebook.com/b",
+                 "checked_at": "2026-11-30T08:01:00+00:00", "status": "error",
+                 "new_posts": 0, "relevant_posts": 0, "digest_items": 0}
+
+
+def test_old_outbox_files_have_no_checks():
+    assert check_rows(publication()) == []

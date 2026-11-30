@@ -3,7 +3,10 @@
     select_accounts -> read_accounts -> dedupe -> triage -> digest -> publish -> remember
 
 Every finished run publishes a digest, even without relevant posts ("no news"), so readers can see it ran.
-Publish sends the digest to Supabase; if that fails it waits in a local outbox for the next run (publish.py).
+Before the graph runs, the local account list is refreshed from Supabase (the source of truth); if Supabase
+can't be reached, the last local copy is used.
+Publish sends the digest to Supabase, with each account's check for this run (account_checks); if that fails
+it waits in a local outbox for the next run (publish.py).
 New posts are written to memory only in `remember`, after publishing, so a crashed run loses nothing:
 the posts are simply read again the next day.
 """
@@ -18,9 +21,10 @@ from langgraph.graph import END, START, StateGraph
 from langsmith import get_current_run_tree, traceable
 
 from . import config
+from .accounts import PostgresAccountStore
 from .analyze import RECENT_STORY_DAYS, no_news_digest, triage_items, write_digest
 from .dedupe import drop_cross_duplicates
-from .memory import Memory
+from .memory import Memory, now_iso
 from .publish import Outbox, Publisher, SupabasePublisher, publish_with_fallback
 from .reader import ReadResult, read_account
 
@@ -31,6 +35,7 @@ SUPPORTED_PLATFORMS = ["facebook"]
 Reader = Callable[..., ReadResult]
 Triager = Callable[[list[dict[str, Any]]], list[dict[str, Any]]]
 Writer = Callable[[list[dict[str, Any]], list[dict[str, Any]], str], dict[str, Any]]
+AccountsLoader = Callable[[], list[dict[str, Any]]]
 
 
 class PipelineState(TypedDict, total=False):
@@ -38,6 +43,7 @@ class PipelineState(TypedDict, total=False):
     digest_date: str
     trace_url: str | None
     limit: int
+    accounts_source: str  # where the account list came from: supabase / local ...
     accounts: list[dict[str, Any]]  # rows from the accounts table
     reads: list[dict[str, Any]]  # {"account": row, "posts": [Post, ...]} for accounts read successfully
     account_stats: list[dict[str, Any]]
@@ -74,7 +80,13 @@ def build_graph(
         # One account at a time: the browser profile can only be open in one browser
         reads, stats, errors = [], [], []
         for acc in state["accounts"]:
-            entry = {"account_id": acc["id"], "url": acc["url"], "name": acc["name"]}
+            entry = {
+                "account_id": acc["id"],
+                "platform": acc["platform"],
+                "url": acc["url"],
+                "name": acc["name"],
+                "checked_at": now_iso(),
+            }
             try:
                 result = reader(acc["url"], memory=memory, platform=acc["platform"])
             except Exception as e:  # one broken account must not stop the run
@@ -97,7 +109,8 @@ def build_graph(
         items = []
         for r in state["reads"]:
             acc = r["account"]
-            items += memory.filter_unseen(r["posts"], platform=acc["platform"], author=acc["name"] or acc["url"])
+            fresh = memory.filter_unseen(r["posts"], platform=acc["platform"], author=acc["name"] or acc["url"])
+            items += [{**it, "account_url": acc["url"]} for it in fresh]
         return {"items": drop_cross_duplicates(items)}
 
     def triage(state: PipelineState) -> PipelineState:
@@ -121,7 +134,12 @@ def build_graph(
         return {"digest": result, "relevant_items": len(relevant)}
 
     def publish(state: PipelineState) -> PipelineState:
-        publication = {**state["digest"], "stats": digest_stats(state), "langsmith_trace_url": state.get("trace_url")}
+        publication = {
+            **state["digest"],
+            "stats": digest_stats(state),
+            "langsmith_trace_url": state.get("trace_url"),
+            "account_checks": account_checks(state, min_relevance),
+        }
         result = publish_with_fallback(publication, state["run_id"], publisher, outbox)
         # Queued counts as published: the digest will reach Supabase on a later run
         return {
@@ -141,6 +159,8 @@ def build_graph(
             for it in state.get("items", [])
         ]
         memory.remember_items(items)  # relevant or not: never analysed again
+        # accounts that relevant posts shared or mentioned: leads for discovery (review.py)
+        memory.remember_mentions(state["digest_date"], [it for it in items if (it.get("relevance") or 0) >= min_relevance])
         stories = digest.get("stories") or []
         if published and stories:
             memory.remember_stories(state["digest_date"], stories)
@@ -161,11 +181,32 @@ def build_graph(
     return g.compile()
 
 
+def account_checks(state: PipelineState, min_relevance: int) -> list[dict[str, Any]]:
+    """One check per account read in this run, published to account_checks for the account review."""
+    in_digest = {it["item_key"] for it in (state.get("digest") or {}).get("items", [])}
+    checks = []
+    for s in state.get("account_stats", []):
+        own = [it for it in state.get("items", []) if it.get("account_url") == s["url"]]
+        checks.append(
+            {
+                "platform": s["platform"],
+                "account_url": s["url"],
+                "checked_at": s["checked_at"],
+                "status": s["status"],
+                "new_posts": len(own),
+                "relevant_posts": sum((it.get("relevance") or 0) >= min_relevance for it in own),
+                "digest_items": sum(it["item_key"] in in_digest for it in own),
+            }
+        )
+    return checks
+
+
 def digest_stats(state: PipelineState) -> dict[str, Any]:
     """Stats stored with the digest in Supabase."""
     stats = state.get("account_stats", [])
     return {
         "run_id": state["run_id"],
+        "accounts_source": state.get("accounts_source"),
         "accounts_selected": len(state.get("accounts", [])),
         "accounts_ok": sum(s["status"] == "ok" for s in stats),
         "accounts_failed": sum(s["status"] != "ok" for s in stats),
@@ -200,6 +241,26 @@ def _trace_url(run_tree) -> str | None:
         return None
 
 
+@traceable(name="sync_accounts", run_type="tool")
+def sync_accounts(memory: Memory, loader: AccountsLoader | None) -> str:
+    """Refresh the local account list from Supabase. Returns where today's account list comes from."""
+    if loader is None:
+        return "local"  # no Supabase configured (test mode): accounts come from config/accounts.yaml
+    try:
+        synced = memory.sync_accounts(loader())
+    except Exception as e:  # Supabase down: the last local copy is good enough for today
+        log.warning("account sync failed, using the local copy: %s", e)
+        return "local (supabase unreachable)"
+    if not synced:
+        log.warning("no accounts in Supabase yet, using the local copy (run scripts/import_accounts.py)")
+        return "local (no accounts in supabase)"
+    return "supabase"
+
+
+def default_accounts_loader() -> AccountsLoader | None:
+    return PostgresAccountStore(config.SUPABASE_DB_URL).list_accounts if config.SUPABASE_DB_URL else None
+
+
 @traceable(name="daily_run")
 def run_daily(
     limit: int | None = None,
@@ -211,13 +272,16 @@ def run_daily(
     publisher: Publisher | None = None,
     outbox_dir: Path | None = None,
     today: date | None = None,
+    accounts_loader: AccountsLoader | None = None,
 ) -> dict[str, Any]:
-    """Run the whole pipeline once. Returns the run stats."""
+    """Run the whole pipeline once. Returns the run stats.
+    `accounts_loader` returns the accounts from Supabase (default: from SUPABASE_DB_URL, if set)."""
     digest_date = (today or date.today()).isoformat()
     run_tree = get_current_run_tree()
     with Memory(memory_path or config.HARCERZ_MEMORY_DB) as memory:
         trace_url = _trace_url(run_tree)
         run_id = memory.start_run(trace_url)
+        accounts_source = sync_accounts(memory, accounts_loader or default_accounts_loader())
         if run_tree is not None:
             run_tree.add_metadata({"digest_date": digest_date, "run_id": run_id})
         graph = build_graph(
@@ -229,6 +293,7 @@ def run_daily(
                     "run_id": run_id,
                     "digest_date": digest_date,
                     "trace_url": trace_url,
+                    "accounts_source": accounts_source,
                     "limit": limit or config.HARCERZ_MAX_ACCOUNTS,
                 },
                 config={"run_name": "daily_pipeline"},

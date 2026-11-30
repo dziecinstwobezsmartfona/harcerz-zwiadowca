@@ -157,9 +157,11 @@ def excerpt(text: str | None, limit: int = EXCERPT_CHARS) -> str:
 
 
 def digest_item(it: dict[str, Any], story_title: str | None) -> dict[str, Any]:
-    """An item as it will be published (columns of digest_items), plus item_key to remember it."""
+    """An item as it will be published (columns of digest_items), plus item_key to remember it
+    and account_url to link it to its account."""
     return {
         "item_key": it["item_key"],
+        "account_url": it.get("account_url"),
         "platform": it.get("platform"),
         "author": it.get("author"),
         "url": it.get("url"),

@@ -1,7 +1,10 @@
 """The agent's long-term memory: a local SQLite file (data/memory.db by default).
 
-It remembers which accounts to watch and their posts it has already seen,
-which stories the digests already covered, and a log of runs.
+It remembers the posts it has already seen, which stories the digests already covered, accounts that
+relevant posts shared or mentioned (for discovery), and a log of runs.
+The accounts table is a local copy of the accounts in Supabase (the source of truth, see accounts.py),
+refreshed at the start of every run, so the agent can still run when Supabase is down.
+Without Supabase (test mode) it is filled from config/accounts.yaml.
 """
 
 import json
@@ -12,7 +15,7 @@ from typing import Any
 
 import yaml
 
-from .dedupe import content_hash, normalize_url
+from .dedupe import account_key, account_url_from_link, content_hash, normalize_url
 from .models import Post
 
 SCHEMA = """
@@ -21,7 +24,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     platform        TEXT NOT NULL,
     url             TEXT NOT NULL,                   -- normalized profile/page URL (the account's identity)
     name            TEXT,
-    status          TEXT NOT NULL DEFAULT 'active',  -- active | candidate | rejected | paused
+    status          TEXT NOT NULL DEFAULT 'active',  -- see accounts.ACCOUNT_STATUSES; only 'active' is read
     source          TEXT NOT NULL DEFAULT 'seed',    -- seed | manual | discovered
     note            TEXT,
     added_at        TEXT NOT NULL,
@@ -49,6 +52,17 @@ CREATE TABLE IF NOT EXISTS stories (
     summary         TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_stories_date ON stories (digest_date);
+
+CREATE TABLE IF NOT EXISTS mentions (
+    item_key        TEXT NOT NULL,                   -- the relevant post that shared or mentioned the account
+    account_url     TEXT NOT NULL,                   -- normalized URL of the mentioned account
+    name            TEXT,
+    platform        TEXT NOT NULL,
+    relevance       INTEGER,
+    seen_on         TEXT NOT NULL,                   -- digest date of the run that saw the post
+    PRIMARY KEY (item_key, account_url)
+);
+CREATE INDEX IF NOT EXISTS idx_mentions_seen_on ON mentions (seen_on);
 
 CREATE TABLE IF NOT EXISTS runs (
     id              INTEGER PRIMARY KEY,
@@ -126,6 +140,32 @@ class Memory:
             )
             added += is_new
         return added
+
+    def sync_accounts(self, accounts: list[dict[str, Any]]) -> int:
+        """Make the local accounts match Supabase: same name, note, status and source; new accounts are added,
+        accounts missing from Supabase are marked 'removed'. Local check times and fail counts are kept.
+        An empty list changes nothing (Supabase not set up yet). Returns how many accounts were synced."""
+        if not accounts:
+            return 0
+        remote = set()
+        for acc in accounts:
+            key = normalize_url(acc["url"])
+            platform = acc["platform"].strip().lower()
+            remote.add((platform, key))
+            self.db.execute(
+                """
+                INSERT INTO accounts (platform, url, name, status, source, note, added_at) VALUES (?,?,?,?,?,?,?)
+                ON CONFLICT (platform, url) DO UPDATE SET
+                    name = excluded.name, note = excluded.note, status = excluded.status, source = excluded.source
+                """,
+                (platform, key, acc.get("name"), acc["status"], acc.get("source") or "manual", acc.get("note"),
+                 str(acc.get("added_at") or now_iso())),
+            )
+        for row in self.db.execute("SELECT id, platform, url FROM accounts").fetchall():
+            if (row["platform"], row["url"]) not in remote:
+                self.db.execute("UPDATE accounts SET status='removed' WHERE id=?", (row["id"],))
+        self.db.commit()
+        return len(remote)
 
     def set_account_status(self, account_id: int, status: str) -> bool:
         cur = self.db.execute("UPDATE accounts SET status=? WHERE id=?", (status, account_id))
@@ -235,6 +275,35 @@ class Memory:
 
     def seen_count(self) -> int:
         return self.db.execute("SELECT COUNT(*) FROM seen_items").fetchone()[0]
+
+    # ------------------------------------------------------------------ mentions (for discovery)
+
+    def remember_mentions(self, seen_on: str | date, items: list[dict[str, Any]]) -> int:
+        """Store the accounts that these (relevant) items shared from or mentioned. Only references with
+        a Facebook account link are kept, never the item's own account. Returns how many references it found."""
+        rows = []
+        for it in items:
+            refs = list(it.get("mentioned_accounts") or [])
+            if it.get("shared_from"):
+                refs.append(it["shared_from"])
+            own = account_key(it.get("account_url"))
+            for ref in refs:
+                url = account_url_from_link(ref.get("url"))
+                if url and account_key(url) != own:
+                    rows.append((it["item_key"], url, ref.get("name"), it["platform"], it.get("relevance"), str(seen_on)))
+        self.db.executemany(
+            """
+            INSERT INTO mentions (item_key, account_url, name, platform, relevance, seen_on) VALUES (?,?,?,?,?,?)
+            ON CONFLICT (item_key, account_url) DO NOTHING
+            """,
+            rows,
+        )
+        self.db.commit()
+        return len(rows)
+
+    def recent_mentions(self, since: str | date) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM mentions WHERE seen_on >= ? ORDER BY seen_on, item_key"
+        return [dict(r) for r in self.db.execute(sql, (str(since),))]
 
     # ------------------------------------------------------------------ stories
 

@@ -13,10 +13,12 @@ and publishes it to Supabase. Portfolio project: clean code, tests, full LangSmi
 - Local memory: SQLite (data/memory.db). Cloud output: Supabase Postgres (session pooler), tables in sql/schema.sql
 - Settings in .env, read by config.py (HARCERZ_* variables)
 
-## Done (steps 1-10)
+## Done (steps 1-11)
 - Login script, smoke scripts (browser, LLM, DB)
 - read_account(): per-post snapshots -> skip seen posts -> clean (snapshot_filter.py) -> extract with SMALL_MODEL
-- Memory: accounts, seen_items (normalized URL + text hash), stories, runs; accounts imported from config/accounts.yaml
+- Memory (local SQLite): seen_items (normalized URL + text hash), stories, runs, mentions (accounts that relevant
+  posts shared/mentioned), and a local copy of the accounts (synced from Supabase at the start of each run;
+  without SUPABASE_DB_URL it is filled from config/accounts.yaml, which is only a seed list)
 - pipeline.py: linear LangGraph daily run (`uv run harcerz-socjalny [--limit N]`):
   select_accounts -> read_accounts -> dedupe -> triage -> digest -> publish -> remember.
   Every finished run publishes a digest (also with 0 new posts or all accounts failed), so readers see it ran.
@@ -32,21 +34,35 @@ and publishes it to Supabase. Portfolio project: clean code, tests, full LangSmi
   On failure the digest goes to the outbox (HARCERZ_OUTBOX_DIR, data/outbox/<date>_run<id>.json); each run
   flushes the outbox first, oldest first, and queues today's digest behind anything still stuck.
   A queued digest counts as published (posts get published_on). scripts/try_publish.py checks the SQL on 2000-01-01.
+- Step 11, accounts in Supabase (accounts.py: PostgresAccountStore; tables accounts, account_checks,
+  account_proposals; digest_items.account_id/review_status/reviewed_at). Readers' verdicts (selected/rejected) are
+  written by the front-end (via a future API layer). Each digest carries account_checks (one per account read);
+  items link to accounts by (platform, normalized url). A replaced digest keeps items that already have a verdict.
+- review.py: `uv run harcerz-socjalny --review-accounts [--no-cleanup] [--no-discovery] [--max-candidates N] [--dry-run]`,
+  any schedule. Clean-up = rules (no model) over HARCERZ_REVIEW_WINDOW_DAYS: failing / inactive / no_relevant_posts /
+  not_selected -> 'remove' proposals. Discovery (discovery.py) = snowball mentions + Serper web search
+  (site:facebook.com, queries by LARGE_MODEL), ranked, top N read in the browser and triaged:
+  relevant -> 'candidate' account + 'add' proposal, otherwise 'screened_out' (rechecked after 90 days).
+  The agent never changes account status itself: scripts/accounts.py (and later the front-end) accepts/dismisses.
+  scripts/try_accounts.py checks the store SQL on test accounts.
+  New settings: SERPER_API_KEY (without it discovery uses snowball leads only), HARCERZ_REVIEW_WINDOW_DAYS (28),
+  HARCERZ_REVIEW_MIN_CHECKS (7), HARCERZ_DISCOVERY_MAX_CANDIDATES (10). After pulling this step, re-run
+  sql/schema.sql in Supabase (idempotent) and scripts/import_accounts.py to move accounts to Postgres.
 
 ## Known issues
 - Facebook sometimes shows the same post under a different pfbid permalink: the text-hash check catches it,
   but it costs an extraction call. Fix only if it becomes frequent.
 
 ## Next steps
-11. Weekly discovery of new accounts (human approval)
 12. Daily scheduling
 13. README, architecture diagram, CI
 
 ## Working style
 Go one step at a time, keep answers short, explain before writing large amounts of code.
-Pipeline tests inject a fake reader, triager and writer into run_daily() (tests/test_pipeline.py);
+Pipeline tests inject a fake reader, triager and writer into run_daily() (tests/test_pipeline.py), review tests a FakeStore (tests/test_review.py);
+tests/conftest.py blanks SUPABASE_DB_URL and SERPER_API_KEY so no test reaches real services;
 analyze tests use a FakeModel (tests/test_analyze.py): no browser, LLM or tracing.
 To let the user test the LLM steps without touching real memory, suggest a throwaway DB:
-`HARCERZ_MEMORY_DB=data/memory-test.db` (+ scripts/import_accounts.py), and to keep test digests out of Supabase
+`HARCERZ_MEMORY_DB=data/memory-test.db` (+ `SUPABASE_DB_URL= ... scripts/import_accounts.py`), and to keep test digests out of Supabase
 `SUPABASE_DB_URL= HARCERZ_OUTBOX_DIR=data/outbox-test` (empty URL: every digest lands in the test outbox).
 Never run the real agent (browser/Facebook/LLM) yourself: stop after tests pass and tell the user what to run.

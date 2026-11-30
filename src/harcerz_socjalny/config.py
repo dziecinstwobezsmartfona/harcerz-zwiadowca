@@ -28,3 +28,9 @@ SUPABASE_DB_URL = os.getenv("SUPABASE_DB_URL") or None  # session pooler connect
 HARCERZ_MAX_ACCOUNTS = int(os.getenv("HARCERZ_MAX_ACCOUNTS", "50"))
 HARCERZ_FOCUS_FILE = _path("HARCERZ_FOCUS_FILE", "config/focus.md")
 HARCERZ_MIN_RELEVANCE = int(os.getenv("HARCERZ_MIN_RELEVANCE", "8"))  # posts below this score stay out of the digest
+
+# Weekly account review (review.py): clean-up proposals and discovery of new accounts
+HARCERZ_REVIEW_WINDOW_DAYS = int(os.getenv("HARCERZ_REVIEW_WINDOW_DAYS", "28"))  # how far back the review looks
+HARCERZ_REVIEW_MIN_CHECKS = int(os.getenv("HARCERZ_REVIEW_MIN_CHECKS", "7"))  # checks needed before judging an account
+HARCERZ_DISCOVERY_MAX_CANDIDATES = int(os.getenv("HARCERZ_DISCOVERY_MAX_CANDIDATES", "10"))  # browser visits per review
+SERPER_API_KEY = os.getenv("SERPER_API_KEY") or None  # web search for discovery (serper.dev); without it: snowball only

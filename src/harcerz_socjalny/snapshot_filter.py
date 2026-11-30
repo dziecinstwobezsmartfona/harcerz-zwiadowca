@@ -3,7 +3,7 @@
 import re
 from urllib.parse import parse_qs, urlsplit
 
-from .dedupe import normalize_url
+from .dedupe import account_key, account_url_from_link, normalize_url
 
 # What a post's own link looks like, per platform
 POST_LINK = {
@@ -57,26 +57,34 @@ def _unwrap_redirect(url: str) -> str:
     return url
 
 
-def _clean_url(url: str, platform: str) -> str | None:
-    """Keep post links (shortened) and external links; drop links to profiles, hashtags, menus..."""
+def _clean_url(url: str, platform: str, own_account: str | None = None) -> str | None:
+    """Keep post links (shortened), links to other accounts (for discovery) and external links;
+    drop links to the account itself, hashtags, menus..."""
     url = _unwrap_redirect(url.strip().strip('"'))
     if url.startswith("/"):
         url = f"https://{SITE_HOSTS.get(platform, ('facebook.com',))[0]}{url}"
     host = (urlsplit(url).hostname or "").lower()
     internal = any(host == h or host.endswith("." + h) for h in SITE_HOSTS.get(platform, ()))
     if internal and not is_post_link(url, platform):
-        return None
+        account = account_url_from_link(url, from_posts=False) if platform == "facebook" else None
+        if not account or account_key(account) == account_key(own_account):
+            return None
+        return account
     if not url.startswith("http"):
         return None  # '#', 'javascript:' and similar
     return normalize_url(url)
 
 
-def clean_post_snapshot(snapshot: str, platform: str = "facebook", max_chars: int = MAX_POST_CHARS) -> str:
+def clean_post_snapshot(
+    snapshot: str, platform: str = "facebook", max_chars: int = MAX_POST_CHARS, own_account: str | None = None
+) -> str:
     """Turn one post's accessibility snapshot into a short, flat list of lines with only what matters.
 
     Removes: comments (articles nested in the post), buttons, plain images, interface text, counters,
-    links to profiles/hashtags, empty containers. Shortens post links and unwraps external links.
+    links to the account itself (`own_account`) and to hashtags, empty containers.
+    Shortens post links and links to other accounts, and unwraps external links.
     """
+    own_account = account_url_from_link(own_account) if own_account else None
     out: list[str] = []
     skip_deeper_than: int | None = None  # while set, lines indented deeper than this are skipped
     root_indent: int | None = None
@@ -109,7 +117,7 @@ def clean_post_snapshot(snapshot: str, platform: str = "facebook", max_chars: in
 
         # single lines
         if line.startswith("- /url:"):
-            url = _clean_url(line.removeprefix("- /url:"), platform)
+            url = _clean_url(line.removeprefix("- /url:"), platform, own_account)
             if url:
                 out.append(f"- /url: {url}")
             continue

@@ -5,6 +5,13 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
+class AccountRef(BaseModel):
+    name: str = Field(description="The account's or page's name as shown")
+    url: str | None = Field(
+        None, description="Link to the account, copied exactly from a '/url:' line in the post. Null if none."
+    )
+
+
 class Post(BaseModel):
     url: str | None = Field(
         None,
@@ -15,8 +22,12 @@ class Post(BaseModel):
         None, description="Publication date as ISO 8601 (e.g. 2026-11-29 or 2026-11-29T18:20). Null if unknown."
     )
     text: str = Field(description="The full post text, verbatim, in its original language")
-    mentioned_accounts: list[str] = Field(
-        default_factory=list, description="Accounts or pages mentioned or tagged in the post"
+    shared_from: AccountRef | None = Field(
+        None, description="If the post shares another account's post: that account. Null otherwise."
+    )
+    mentioned_accounts: list[AccountRef] = Field(
+        default_factory=list,
+        description="Organizations, pages and public figures mentioned or tagged in the post (not private persons)",
     )
     external_link: str | None = Field(None, description="Link to an article or website shared in the post, if any")
 

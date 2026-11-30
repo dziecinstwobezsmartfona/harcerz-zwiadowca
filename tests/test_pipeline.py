@@ -94,8 +94,9 @@ def pub():
     return FakePublisher()
 
 
-def run(db, tmp_path, pages, writer=None, today=TODAY, publisher=None):
+def run(db, tmp_path, pages, writer=None, today=TODAY, publisher=None, accounts_loader=None):
     return run_daily(
+        accounts_loader=accounts_loader,
         memory_path=db,
         reader=fake_reader(pages),
         triager=fake_triager,
@@ -234,3 +235,53 @@ def test_still_down_keeps_both_in_order(db, tmp_path):
     run(db, tmp_path, {A: [], B: [Post(url=f"{B}/posts/pfbid2", text=LONG_B)]}, publisher=down)
 
     assert [d["digest_date"] for d in outbox(tmp_path)] == ["2026-11-29", "2026-11-30"]
+
+
+def test_account_checks_are_published(db, tmp_path, pub):
+    pages = {
+        A: [Post(url=f"{A}/posts/pfbid1", text=LONG_A), Post(url=f"{A}/posts/pfbid3", text=DULL)],
+        B: RuntimeError("boom"),
+    }
+    run(db, tmp_path, pages, publisher=pub)
+
+    (digest,) = pub.published
+    checks = {c["account_url"]: c for c in digest["account_checks"]}
+    assert checks["https://facebook.com/page-a"] | {"checked_at": None} == {
+        "platform": "facebook", "account_url": "https://facebook.com/page-a", "checked_at": None,
+        "status": "ok", "new_posts": 2, "relevant_posts": 1, "digest_items": 1,
+    }
+    assert checks["https://facebook.com/page-a"]["checked_at"].startswith("20")
+    assert checks["https://facebook.com/page-b"]["status"] == "error"
+    assert checks["https://facebook.com/page-b"]["new_posts"] == 0
+
+
+def test_accounts_come_from_supabase(db, tmp_path, pub):
+    remote = [
+        {"platform": "facebook", "url": A, "name": "Page A", "status": "paused", "source": "seed", "note": None},
+        {"platform": "facebook", "url": B, "name": "Page B", "status": "active", "source": "seed", "note": None},
+    ]
+    pages = {A: [Post(url=f"{A}/posts/pfbid1", text=LONG_A)], B: [Post(url=f"{B}/posts/pfbid2", text=LONG_B)]}
+    stats = run(db, tmp_path, pages, publisher=pub, accounts_loader=lambda: remote)
+
+    assert stats["accounts_source"] == "supabase"
+    assert stats["accounts_selected"] == 1  # Page A is paused in Supabase
+
+
+def test_supabase_down_uses_the_local_accounts(db, tmp_path, pub):
+    def down():
+        raise ConnectionError("supabase unreachable")
+
+    stats = run(db, tmp_path, {A: [], B: []}, publisher=pub, accounts_loader=down)
+    assert stats["accounts_source"] == "local (supabase unreachable)" and stats["accounts_selected"] == 2
+
+
+def test_mentions_in_relevant_posts_are_remembered(db, tmp_path):
+    fund = {"name": "Fundacja X", "url": "https://www.facebook.com/FundacjaX"}
+    other = {"name": "Kawiarnia", "url": "https://www.facebook.com/kawiarnia"}
+    pages = {
+        A: [Post(url=f"{A}/posts/pfbid1", text=LONG_A, mentioned_accounts=[fund])],
+        B: [Post(url=f"{B}/posts/pfbid2", text=DULL, mentioned_accounts=[other])],
+    }
+    run(db, tmp_path, pages)
+    with Memory(db) as m:
+        assert [r["account_url"] for r in m.recent_mentions("2026-11-01")] == ["https://facebook.com/FundacjaX"]

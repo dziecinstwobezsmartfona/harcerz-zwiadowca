@@ -41,7 +41,22 @@ def test_drops_clutter_and_comments():
     for gone in ("hashtag/dzieci", "Lubię to", "Wszystkie reakcje", "128", "Komentarz", "Jan Kowalski",
                  "Świetny post", "comment_id", "Brak dostępnego opisu", "__cft__", "Udostępnienia"):
         assert gone not in out, gone
+
+
+def test_own_account_link_is_dropped():
+    out = clean_post_snapshot(POST, own_account="https://www.facebook.com/strona.testowa/")
     assert "\n- link \"Strona Testowa\"\n- link" in out  # profile link text kept, its URL dropped
+    assert "/url: https://facebook.com/strona.testowa\n" not in out
+
+
+def test_links_to_other_accounts_are_kept_short():
+    shared = POST.replace("    - text: ·", """    - link "Fundacja Inna":
+      - /url: https://www.facebook.com/FundacjaInna?__cft__[0]=AZx&__tn__=-]K-R
+    - link "Ktoś":
+      - /url: https://www.facebook.com/profile.php?id=1234567&__cft__[0]=AZx""")
+    out = clean_post_snapshot(shared, own_account="https://www.facebook.com/strona.testowa")
+    assert "- /url: https://facebook.com/FundacjaInna" in out
+    assert "- /url: https://facebook.com/profile.php?id=1234567" in out
 
 
 def test_output_is_much_smaller():
