@@ -203,7 +203,7 @@ def test_startup_refuses_without_tokens_or_database(monkeypatch, store):
     monkeypatch.setattr(config, "HARCERZ_API_TOKENS", "")
     with pytest.raises(RuntimeError, match="HARCERZ_API_TOKENS"), TestClient(create_app(store=store)):
         pass
-    with pytest.raises(RuntimeError, match="SUPABASE_DB_URL"), TestClient(create_app(tokens=TOKENS)):
+    with pytest.raises(RuntimeError, match="HARCERZ_API_DB_URL nor SUPABASE_DB_URL"), TestClient(create_app(tokens=TOKENS)):
         pass
     monkeypatch.setattr(config, "HARCERZ_API_TOKENS", f"dbs-strona:rw:{RW}")
     with TestClient(create_app(store=store)) as client:

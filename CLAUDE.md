@@ -16,6 +16,7 @@ uv run harcerz-socjalny --review-accounts [--no-cleanup] [--no-discovery] [--max
 uv run python scripts/accounts.py ...           # accept/dismiss proposals, manage accounts (until the front-end does it)
 uv run harcerz-api                              # HTTP API for the DBS admin panel and downstream agents (PORT, default 8000)
 scripts/check_api_image.sh                      # build the API Docker image (Railway) and smoke-test it without a database; CI runs it
+scripts/check_api_db.sh                         # the API's SQL + the harcerz_api role on a throwaway Postgres in Docker; CI runs it
 scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/uninstall_schedule.sh removes them
 ```
 
@@ -33,6 +34,7 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
 - HTTP API (deployed on Railway, separate from the agent): `api.py` FastAPI app (bearer tokens per client, ro/rw)
   -> `api_store.py`; `api_schemas.py` is the /v1 contract. It must not import agent code.
 - Storage: `data/` (gitignored) holds memory.db, browser-profile, outbox, debug. `sql/schema.sql` = Supabase tables.
+  `sql/api_role.sql` = the API's least-privilege role `harcerz_api` (grants + RLS policies; it connects with HARCERZ_API_DB_URL).
   `config/focus.md` = the foundation's focus (Polish, edited by the user, fed to the models). `config/accounts.yaml` = seed list only.
 
 ## Invariants (don't break these without discussing)
@@ -58,6 +60,8 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
   LARGE_MODEL for judgment. Wrap non-LLM steps worth seeing (browser, publish) in `@traceable`.
 - Dependencies are injected as plain callables (`Reader`, `Triager`, `Writer`, `Publisher`, `Search`, ...); keep new
   steps injectable so they can be faked in tests.
+- When the API starts writing a new table or column, add the grant and policy to `sql/api_role.sql` (it revokes all,
+  then grants exactly what it lists; idempotent) and tell the user to re-run it in Supabase. `scripts/check_api_db.sh` catches a missing one.
 - Supabase schema changes go into `sql/schema.sql` and must stay idempotent (`if not exists`,
   `alter table ... add column if not exists`); the user re-runs it in Supabase. Mention it when a change needs that.
 - The SQLite memory schema uses only `CREATE TABLE IF NOT EXISTS`: a new column on an existing table needs an
@@ -76,7 +80,7 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
   memory tests use a tmp SQLite file. tests/conftest.py blanks SUPABASE_DB_URL and SERPER_API_KEY and turns off tracing.
 - New behaviour gets tests in the same style. Run `uv run pytest` and `uv run ruff check` before reporting done.
 - SQL against the real Supabase is checked by scripts the user runs: scripts/try_publish.py (date 2000-01-01),
-  scripts/try_accounts.py (test accounts), scripts/try_api.py (API store; `--store-url` for the restricted role; `--seed-only` / `--cleanup`),
+  scripts/try_accounts.py (test accounts), scripts/try_api.py (API store, as HARCERZ_API_DB_URL if set, then also the role's limits; `--seed-only` / `--cleanup`),
   scripts/try_api_http.py (a running API over HTTP, local or deployed);
   all clean up after themselves.
 

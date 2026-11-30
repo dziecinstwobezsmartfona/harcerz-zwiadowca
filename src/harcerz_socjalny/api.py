@@ -334,8 +334,9 @@ def edit_account(account_id: int, body: AccountEdit, store: Store):
 
 
 def create_app(store: PostgresApiStore | None = None, tokens: dict[str, Client] | None = None) -> FastAPI:
-    """Without `store`, the app opens a connection pool on SUPABASE_DB_URL at startup; without `tokens`, it reads
-    HARCERZ_API_TOKENS. Both are checked at startup, not at import, so importing this module needs no config."""
+    """Without `store`, the app opens a connection pool on HARCERZ_API_DB_URL (default SUPABASE_DB_URL) at startup;
+    without `tokens`, it reads HARCERZ_API_TOKENS. Both are checked at startup, not at import, so importing this
+    module needs no config."""
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -345,15 +346,15 @@ def create_app(store: PostgresApiStore | None = None, tokens: dict[str, Client] 
         if not app.state.tokens:
             raise RuntimeError("HARCERZ_API_TOKENS is empty: refusing to start an open API")
         if app.state.store is None:
-            if not config.SUPABASE_DB_URL:
-                raise RuntimeError("SUPABASE_DB_URL is not set")
+            if not config.HARCERZ_API_DB_URL:
+                raise RuntimeError("neither HARCERZ_API_DB_URL nor SUPABASE_DB_URL is set")
             from psycopg_pool import ConnectionPool
 
             pool = ConnectionPool(
-                config.SUPABASE_DB_URL, min_size=1, max_size=config.HARCERZ_API_POOL_MAX, open=True,
+                config.HARCERZ_API_DB_URL, min_size=1, max_size=config.HARCERZ_API_POOL_MAX, open=True,
                 kwargs={"connect_timeout": 15}, check=ConnectionPool.check_connection, timeout=10, name="harcerz-api",
             )
-            app.state.store = PostgresApiStore(config.SUPABASE_DB_URL, pool=pool)
+            app.state.store = PostgresApiStore(config.HARCERZ_API_DB_URL, pool=pool)
         log.info("harcerz-api started; clients: %s", ", ".join(sorted({c.name for c in app.state.tokens.values()})))
         try:
             yield

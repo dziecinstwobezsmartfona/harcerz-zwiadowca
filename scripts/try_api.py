@@ -10,8 +10,9 @@ Then, through PostgresApiStore: summary -> digests list and detail -> items filt
 (set, idempotent, back to pending, missing ids, reviewed_since) -> accounts with stats -> manual edits, blocked
 while a proposal is pending -> proposals list, detail and decision -> manual add.
 
---store-url runs the store with another connection string, e.g. the restricted harcerz_api role
-(sql/api_role.sql). Then it also checks that the role can't delete accounts or insert digest items.
+The store connects with --store-url, by default HARCERZ_API_DB_URL (the restricted harcerz_api role,
+sql/api_role.sql), which falls back to SUPABASE_DB_URL. When that is not the owner URL, it also checks the role's
+limits: every write the API doesn't need must fail, and the role's statement_timeout is set.
 Set-up and clean-up always use SUPABASE_DB_URL.
 """
 
@@ -73,25 +74,28 @@ def seed(conn) -> tuple[int, int, list[int]]:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--keep", action="store_true", help="leave the test rows in Supabase")
-    parser.add_argument("--store-url", help="connection string for the store (default: SUPABASE_DB_URL)")
+    parser.add_argument("--store-url", help="connection string for the store (default: HARCERZ_API_DB_URL, else SUPABASE_DB_URL)")
     only = parser.add_mutually_exclusive_group()
     only.add_argument("--seed-only", action="store_true", help="create the test rows and exit (no checks, no clean-up)")
     only.add_argument("--cleanup", action="store_true", help="only delete the test rows")
     args = parser.parse_args()
 
-    store = PostgresApiStore(args.store_url or config.SUPABASE_DB_URL)
+    store_url = args.store_url or config.HARCERZ_API_DB_URL
+    restricted = store_url != config.SUPABASE_DB_URL
+    store = PostgresApiStore(store_url)
     with psycopg.connect(config.SUPABASE_DB_URL, autocommit=True) as owner:
         if args.cleanup:
             cleanup(owner)
             print("test rows deleted")
             return
         account_id, digest_id, item_ids = seed(owner)
-        print(f"0. set-up: account {account_id} (paused), digest {digest_id} ({TEST_DATE}), items {item_ids}")
+        print(f"0. set-up: account {account_id} (paused), digest {digest_id} ({TEST_DATE}), items {item_ids}",
+              "| store:", "restricted role" if restricted else "owner")
         if args.seed_only:
             print("left in Supabase; delete with --cleanup")
             return
         try:
-            check(store, PostgresApiStore(config.SUPABASE_DB_URL), account_id, args.store_url)
+            check(store, PostgresApiStore(config.SUPABASE_DB_URL), account_id, restricted)
         finally:
             if not args.keep:
                 cleanup(owner)
@@ -99,7 +103,7 @@ def main() -> None:
     print("OK")
 
 
-def check(store: PostgresApiStore, owner: PostgresApiStore, account_id: int, restricted: str | None) -> None:
+def check(store: PostgresApiStore, owner: PostgresApiStore, account_id: int, restricted: bool) -> None:
     """`store` is what the API would use; `owner` only writes what the agent writes (a proposal)."""
     summary = store.summary(window_days=100_000)  # window wide enough to include 2000-01-01
     print("1. summary:", summary["pending_items"], "pending items,", summary["pending_proposals"])
@@ -179,16 +183,39 @@ def check(store: PostgresApiStore, owner: PostgresApiStore, account_id: int, res
     print("9. manual add:", new_id)
 
     if restricted:
-        for label, sql in (("delete an account", "DELETE FROM accounts WHERE id = %s"),
-                           ("insert a digest item", "INSERT INTO digest_items (digest_id, platform, url) VALUES (%s, 'x', 'x')")):
-            try:
-                with store._cursor() as cur:
-                    cur.execute(sql, (d["id"] if "digest" in label else account_id,))
-                    if cur.rowcount > 0:
-                        raise AssertionError(f"the API role could {label}")
-            except psycopg.errors.InsufficientPrivilege:
-                pass
-            print(f"10. API role can't {label}")
+        check_role_limits(store, d["id"], account_id, a, prop["id"])
+
+
+# Writes the API never makes: each must fail for the harcerz_api role (sql/api_role.sql)
+FORBIDDEN = (
+    ("delete an account", "DELETE FROM accounts WHERE id = %(account)s"),
+    ("delete a digest item", "DELETE FROM digest_items WHERE id = %(item)s"),
+    ("insert a digest item", "INSERT INTO digest_items (digest_id, platform, url) VALUES (%(digest)s, 'x', 'x')"),
+    ("change a digest", "UPDATE digests SET headline = 'x' WHERE id = %(digest)s"),
+    ("change an item's excerpt", "UPDATE digest_items SET excerpt = 'x' WHERE id = %(item)s"),
+    ("insert a proposal", "INSERT INTO account_proposals (account_id, kind, reason) VALUES (%(account)s, 'remove', 'x')"),
+    ("change a proposal's reason", "UPDATE account_proposals SET reason = 'x' WHERE id = %(proposal)s"),
+    ("change discovery data", "UPDATE accounts SET discovery = '{}' WHERE id = %(account)s"),
+    ("insert an account check", "INSERT INTO account_checks (account_id, checked_at, status) VALUES (%(account)s, now(), 'ok')"),
+)
+
+
+def check_role_limits(store: PostgresApiStore, digest_id: int, account_id: int, item_id: int, proposal_id: int) -> None:
+    ids = {"digest": digest_id, "account": account_id, "item": item_id, "proposal": proposal_id}
+    for n, (label, sql) in enumerate(FORBIDDEN, 10):
+        try:
+            with store._cursor() as cur:  # one transaction each: a refused statement aborts it
+                cur.execute(sql, ids)
+                if cur.rowcount > 0:
+                    raise AssertionError(f"the API role could {label}")
+                raise AssertionError(f"the API role could try to {label} (0 rows: RLS, not a grant, stopped it)")
+        except psycopg.errors.InsufficientPrivilege:
+            print(f"{n}. API role can't {label}")
+    with store._cursor() as cur:
+        cur.execute("SHOW statement_timeout")
+        timeout = cur.fetchone()["statement_timeout"]
+    print(f"{n + 1}. API role statement_timeout: {timeout}")
+    assert timeout == "10s", "run sql/api_role.sql: the role's settings are missing"
 
 
 if __name__ == "__main__":

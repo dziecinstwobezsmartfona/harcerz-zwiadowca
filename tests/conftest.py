@@ -11,6 +11,7 @@ def offline(monkeypatch):
     monkeypatch.setenv("LANGSMITH_TRACING", "false")
     monkeypatch.setenv("LANGCHAIN_TRACING_V2", "false")
     monkeypatch.setattr(config, "SUPABASE_DB_URL", None)
+    monkeypatch.setattr(config, "HARCERZ_API_DB_URL", None)
     monkeypatch.setattr(config, "SERPER_API_KEY", None)
     with tracing_context(enabled=False):
         yield
