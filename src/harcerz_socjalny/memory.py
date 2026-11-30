@@ -228,6 +228,11 @@ class Memory:
         )
         self.db.commit()
 
+    def is_seen_url(self, url: str | None) -> bool:
+        """True if a post with this link is already in memory (used to skip posts before the model call)."""
+        key = normalize_url(url)
+        return bool(key) and self.db.execute("SELECT 1 FROM seen_items WHERE item_key=?", (key,)).fetchone() is not None
+
     def seen_count(self) -> int:
         return self.db.execute("SELECT COUNT(*) FROM seen_items").fetchone()[0]
 
