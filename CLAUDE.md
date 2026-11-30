@@ -15,6 +15,7 @@ uv run harcerz-socjalny [--limit N]             # daily run
 uv run harcerz-socjalny --review-accounts [--no-cleanup] [--no-discovery] [--max-candidates N] [--dry-run]
 uv run python scripts/accounts.py ...           # accept/dismiss proposals, manage accounts (until the front-end does it)
 uv run harcerz-api                              # HTTP API for the DBS admin panel and downstream agents (PORT, default 8000)
+scripts/check_api_image.sh                      # build the API Docker image (Railway) and smoke-test it without a database; CI runs it
 scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/uninstall_schedule.sh removes them
 ```
 
@@ -61,6 +62,7 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
   `alter table ... add column if not exists`); the user re-runs it in Supabase. Mention it when a change needs that.
 - The SQLite memory schema uses only `CREATE TABLE IF NOT EXISTS`: a new column on an existing table needs an
   explicit migration in `memory.py`, or existing data/memory.db files break.
+- Dependencies of the API come from the `api` group via the root `Dockerfile` (only the API is containerised); CI builds it.
 - If CLI flags or the entry point change, update `scripts/install_schedule.sh` (the systemd units call the CLI) and the README.
 - Keep the README (incl. Mermaid diagrams) in sync when the pipeline or review flow changes.
 - Dependencies: core (`[project] dependencies`) is only what config/accounts/stats need; agent-only packages go in the

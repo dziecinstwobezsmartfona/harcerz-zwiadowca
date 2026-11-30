@@ -20,3 +20,12 @@ jobs:
         run: uv run ruff check
       - name: Tests
         run: uv run pytest -q
+
+  # The API container (deployed on Railway from this Dockerfile): builds from the lock file with only the `api`
+  # group, then starts it without a database and checks /healthz, auth and the 503 mapping.
+  api-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and smoke-test the API image
+        run: scripts/check_api_image.sh

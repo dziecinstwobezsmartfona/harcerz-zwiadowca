@@ -1,0 +1,8 @@
+# Allowlist: only what the API image needs. Everything else (data/ with the browser profile, .env, .venv, ...)
+# never enters the build context.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+**/__pycache__
