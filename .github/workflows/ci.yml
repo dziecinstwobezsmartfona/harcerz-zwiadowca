@@ -1,0 +1,22 @@
+# Lint and tests on every push. Never runs the agent itself: no browser, no LLM, no secrets
+# (the tests use fakes, and tests/conftest.py blanks Supabase, web search and tracing).
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --locked  # Python version from .python-version
+      - name: Lint
+        run: uv run ruff check
+      - name: Tests
+        run: uv run pytest -q

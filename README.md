@@ -1,5 +1,151 @@
 # harcerz-socjalny
 
+[![CI](https://github.com/strixaestas/harcerz-socjalny/actions/workflows/ci.yml/badge.svg)](https://github.com/strixaestas/harcerz-socjalny/actions/workflows/ci.yml)
+
+A local AI agent for the Polish NGO **Dzieciństwo Bez Smartfona** ("Smartphone-Free Childhood").
+Once a day it reads the social media accounts the foundation follows (Facebook for now), keeps only posts it has
+not seen before, scores how relevant they are to the foundation's mission, and writes a short daily digest
+**in Polish**: the main stories, why they matter, and ideas for articles or posts. The digest is published to
+Supabase, where the foundation's front-end shows it. Readers' verdicts on the posts flow back and help the agent
+decide which accounts are worth following, and it proposes new ones it finds.
+
+The name means "social scout" (*harcerz* is a scout).
+
+## How it works
+
+### System overview
+
+```mermaid
+flowchart LR
+    timer["systemd user timers"] --> agent
+
+    subgraph local["Local machine"]
+        agent["harcerz-socjalny<br/>LangGraph pipeline"]
+        browser["Playwright + Chromium<br/>agent's own logged-in profile"]
+        memory[("SQLite memory<br/>seen posts, stories, runs")]
+        outbox[["outbox<br/>digests waiting to publish"]]
+        agent --> browser
+        agent <--> memory
+        agent <--> outbox
+    end
+
+    browser --> fb["Facebook pages"]
+    agent --> llm["OpenAI via LangChain<br/>small model: extraction<br/>large model: judgment"]
+    agent --> serper["Serper web search<br/>account discovery"]
+    agent -. traces .-> langsmith["LangSmith"]
+    agent --> supabase[("Supabase Postgres<br/>digests, items, accounts, proposals")]
+    supabase <--> frontend["Foundation front-end<br/>readers select / reject posts"]
+```
+
+### The daily run
+
+`uv run harcerz-socjalny` runs a linear LangGraph graph ([pipeline.py](src/harcerz_socjalny/pipeline.py)):
+
+```mermaid
+flowchart LR
+    A["select_accounts<br/>sync accounts from Supabase"] --> B["read_accounts<br/>browser snapshot of unseen posts,<br/>small model extracts them"]
+    B --> C["dedupe<br/>normalized URL + text hash"]
+    C --> D["triage<br/>large model scores 0-10<br/>and assigns a category"]
+    D --> E["digest<br/>large model writes the<br/>Polish digest from posts >= 8"]
+    E --> F["publish<br/>Supabase, or the outbox<br/>if it is unreachable"]
+    F --> G["remember<br/>mark posts as seen,<br/>save stories and mentions"]
+```
+
+### The account review
+
+`uv run harcerz-socjalny --review-accounts` (weekly, for example) suggests changes to the list of accounts.
+It only writes proposals; a person accepts or dismisses them.
+
+```mermaid
+flowchart LR
+    subgraph cleanup["Clean-up, rules only"]
+        R1["account checks and readers' verdicts<br/>over the last 28 days"] --> R2["failing / inactive /<br/>no relevant posts / not selected"]
+    end
+    subgraph discovery["Discovery"]
+        D1["accounts mentioned in relevant posts<br/>+ web search, queries by the large model"] --> D2["rank, read the top N<br/>in the browser, triage"]
+    end
+    R2 --> P[("'remove' proposals")]
+    D2 --> Q[("'add' proposals<br/>for relevant candidates")]
+```
+
+## Design decisions
+
+- **Few tokens per post.** Each post is snapshotted separately from the page's accessibility tree, scrolling stops
+  once already-seen posts appear, interface clutter is stripped
+  ([snapshot_filter.py](src/harcerz_socjalny/snapshot_filter.py)), and only unseen posts reach the small model.
+- **Each post is processed once**, keyed by its normalized URL and a hash of its text (Facebook sometimes shows the
+  same post under different links).
+- **Structured output everywhere** (`with_structured_output` and Pydantic models). The digest model cites posts by
+  number, never by URL, so it cannot make up links.
+- **The digest avoids repeats**: it sees the stories of the last 21 days, and a day without relevant posts publishes
+  a short "no news" digest without calling a model, so readers can see the agent ran.
+- **Publishing never loses a digest.** One digest per date (a later run replaces it), one transaction per digest,
+  and a local outbox that is flushed, oldest first, at the start of the next run. Posts are marked as seen only
+  after the digest is published or queued.
+- **People stay in charge.** The agent never changes an account's status; it only proposes additions and removals.
+- **Fully traceable.** Every run, model call and browser step shows up in LangSmith, and the digest links to its trace.
+
+## Tech stack
+
+Python 3.12, uv, LangChain + LangGraph, LangSmith, Playwright (local Chromium), SQLite, Supabase Postgres (psycopg),
+Serper, systemd timers, pytest, ruff, GitHub Actions.
+
+## Project layout
+
+```
+src/harcerz_socjalny/
+  pipeline.py         daily run (LangGraph graph)
+  browser.py          Playwright: open an account, snapshot unseen posts
+  snapshot_filter.py  shrink snapshots before they reach a model
+  extract.py          small model: snapshots -> structured posts
+  reader.py           browser + extraction for one account
+  dedupe.py           stable keys for posts
+  analyze.py          large model: triage and the Polish digest
+  publish.py          Supabase publisher + local outbox
+  memory.py           local SQLite memory
+  accounts.py         accounts, account checks and proposals in Supabase
+  review.py           account review: clean-up rules + discovery
+  discovery.py        candidate accounts from mentions and web search
+  models.py           Pydantic schemas for structured output
+  config.py           settings from .env
+config/
+  focus.md            the foundation's focus, in Polish (editable; read by the models)
+  accounts.yaml       seed list of accounts
+sql/schema.sql        Supabase tables (idempotent)
+scripts/              login, account management, smoke and end-to-end checks, scheduling
+tests/                pytest suite (no browser, LLM or network)
+```
+
+## Setup
+
+1. Install [uv](https://docs.astral.sh/uv/) and Chromium, then `uv sync`.
+2. `cp .env.example .env` and fill it in: `BROWSER_PATH`, the OpenAI key and models, LangSmith, `SUPABASE_DB_URL`
+   (session pooler) and, optionally, `SERPER_API_KEY` (without it, discovery uses mentions only).
+3. Run [sql/schema.sql](sql/schema.sql) in the Supabase SQL editor.
+4. Log the agent's own Facebook account in once: `uv run python scripts/login.py` (the session stays in
+   `data/browser-profile`).
+5. Load the seed accounts: `uv run python scripts/import_accounts.py`.
+6. Optional checks: `scripts/smoke_browser.py`, `scripts/smoke_llm.py`, `scripts/smoke_db.py`.
+
+## Usage
+
+```bash
+uv run harcerz-socjalny                       # daily run
+uv run harcerz-socjalny --limit 3             # read at most 3 accounts
+uv run harcerz-socjalny --review-accounts     # clean-up + discovery proposals
+uv run harcerz-socjalny --review-accounts --no-discovery --dry-run
+
+uv run python scripts/accounts.py proposals   # list open proposals
+uv run python scripts/accounts.py accept <id> # or: dismiss <id>
+uv run python scripts/accounts.py list --status active
+```
+
+To try it without touching the real memory or Supabase, point it at a throwaway database and outbox:
+
+```bash
+HARCERZ_MEMORY_DB=data/memory-test.db SUPABASE_DB_URL= HARCERZ_OUTBOX_DIR=data/outbox-test uv run harcerz-socjalny --limit 3
+```
+
 ## Scheduling (Linux)
 
 The digest and the account review can run by themselves as systemd user timers (no root needed).
@@ -18,3 +164,23 @@ systemctl --user list-timers 'harcerz-*'                  # next runs
 systemctl --user start --no-block harcerz-digest.service  # run the digest now
 journalctl --user -u harcerz-digest -f                    # follow the log
 ```
+
+## Development
+
+```bash
+uv run pytest       # tests
+uv run ruff check   # lint
+```
+
+The tests never reach a browser, a model or the network: the pipeline tests inject a fake reader, triager and
+writer into `run_daily()`, the review tests use a fake account store, the analysis tests a fake model, and
+[tests/conftest.py](tests/conftest.py) turns off tracing, Supabase and web search. CI runs the same two commands on
+every push.
+
+## Limitations
+
+- Facebook only so far; the reader is built so other platforms can be added.
+- It reads Facebook's page through the accessibility tree, so a big change to Facebook's interface can break the
+  browser step (the extraction step reports a blocked or empty page rather than inventing posts).
+- Facebook sometimes shows the same post under a different link; the text hash catches it, at the cost of one
+  extraction call.

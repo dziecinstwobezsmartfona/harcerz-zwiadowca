@@ -13,7 +13,7 @@ and publishes it to Supabase. Portfolio project: clean code, tests, full LangSmi
 - Local memory: SQLite (data/memory.db). Cloud output: Supabase Postgres (session pooler), tables in sql/schema.sql
 - Settings in .env, read by config.py (HARCERZ_* variables)
 
-## Done (steps 1-12)
+## Done (steps 1-13)
 - Login script, smoke scripts (browser, LLM, DB)
 - read_account(): per-post snapshots -> skip seen posts -> clean (snapshot_filter.py) -> extract with SMALL_MODEL
 - Memory (local SQLite): seen_items (normalized URL + text hash), stories, runs, mentions (accounts that relevant
@@ -55,13 +55,16 @@ and publishes it to Supabase. Portfolio project: clean code, tests, full LangSmi
   Headless works because browser.py sends the browser's own user-agent with "HeadlessChrome" -> "Chrome"
   (read once per run from a throwaway headless browser, so it follows Chromium updates). Logs: journalctl --user -u harcerz-digest.
   scripts/uninstall_schedule.sh removes the units (never data/ or .env).
+- Step 13: README.md (English, Mermaid diagrams: system, daily run, account review), ruff (pyproject: line-length 140,
+  rules E F I UP B), GitHub Actions .github/workflows/ci.yml (uv sync --locked, ruff check, pytest; no secrets).
+  Keep `uv run ruff check` clean and the README diagrams in sync when the pipeline changes.
 
 ## Known issues
 - Facebook sometimes shows the same post under a different pfbid permalink: the text-hash check catches it,
   but it costs an extraction call. Fix only if it becomes frequent.
 
 ## Next steps
-13. README, architecture diagram, CI
+All planned steps are done. Ideas: non-zero exit code when a run fails (so systemd shows it), more platforms.
 
 ## Working style
 Go one step at a time, keep answers short, explain before writing large amounts of code.

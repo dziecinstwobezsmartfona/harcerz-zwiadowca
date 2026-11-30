@@ -1,8 +1,9 @@
 """This script tests the connection to Postgres database hosted on Supabase"""
 
 import os
-from dotenv import load_dotenv
+
 import psycopg
+from dotenv import load_dotenv
 
 load_dotenv()
 SUPABASE_DB_URL = os.getenv("SUPABASE_DB_URL")

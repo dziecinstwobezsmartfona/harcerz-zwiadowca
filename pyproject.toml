@@ -1,7 +1,7 @@
 [project]
 name = "harcerz-socjalny"
 version = "0.1.0"
-description = "Add your description here"
+description = "Local AI agent that reads tracked social media accounts and publishes a daily digest for the NGO Dzieciństwo Bez Smartfona"
 readme = "README.md"
 authors = [
     { name = "strixaestas", email = "maciej.piskorski@proton.me" }
@@ -29,4 +29,12 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "ruff>=0.17.6",
 ]
+
+[tool.ruff]
+line-length = 140
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

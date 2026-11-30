@@ -1,6 +1,7 @@
 """This script tests if playwright can open and operate the local browser"""
 
 import os
+
 from dotenv import load_dotenv
 from playwright.sync_api import sync_playwright
 
