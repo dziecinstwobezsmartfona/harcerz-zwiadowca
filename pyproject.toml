@@ -1,0 +1,31 @@
+[project]
+name = "harcerz-socjalny"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "strixaestas", email = "maciej.piskorski@proton.me" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "langchain>=1.5.2",
+    "langchain-openai>=1.8.5",
+    "langgraph>=1.2.24",
+    "langsmith>=0.16.2",
+    "playwright>=1.65.2",
+    "psycopg>=3.3.9",
+    "python-dotenv>=1.2.4",
+    "pyyaml>=6.0.4",
+]
+
+[project.scripts]
+harcerz-socjalny = "harcerz_socjalny:main"
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

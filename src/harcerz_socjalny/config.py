@@ -1,0 +1,25 @@
+"""Settings read from .env. Import this module first so .env is loaded before anything else"""
+
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]  # src/harcerz_socjalny/config.py -> project root
+load_dotenv(PROJECT_ROOT / ".env")
+
+
+def _path(name: str, default: str) -> Path:
+    """Paths in .env are relative to the project root"""
+    p = Path(os.getenv(name) or default).expanduser()
+    return p if p.is_absolute() else (PROJECT_ROOT / p).resolve()
+
+
+HARCERZ_PROFILE_DIR = _path("HARCERZ_PROFILE_DIR", "data/browser-profile")
+HARCERZ_MEMORY_DB = _path("HARCERZ_MEMORY_DB", "data/memory.db")
+HARCERZ_DEBUG_DIR = _path("HARCERZ_DEBUG_DIR", "data/debug")
+BROWSER_PATH = os.getenv("BROWSER_PATH") or None
+HARCERZ_HEADLESS = os.getenv("HARCERZ_HEADLESS", "false").strip().lower() in ("1", "true", "yes")
+LARGE_MODEL = os.getenv("LARGE_MODEL", "openai:gpt-6.2-sol")
+SMALL_MODEL = os.getenv("SMALL_MODEL", "openai:gpt-6-luna")
+MAX_SNAPSHOT_CHARS = int(os.getenv("MAX_SNAPSHOT_CHARS", "80000"))

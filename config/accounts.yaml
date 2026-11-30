@@ -1,0 +1,20 @@
+# Accounts the agent is scouting. Load them with:  uv run python scripts/import_accounts.py
+# Re-importing is safe: existing accounts are kept (with their status), new ones are added.
+#
+# available platforms: facebook (other platforms to be added later)
+
+accounts:
+  - platform: facebook
+    url: https://www.facebook.com/jonathanhaidt
+    name: "Jonathan Haidt"
+    note: "Author, social psychologist, and Professor of Ethical Leadership at New York University’s Stern School of Business. He fully supports and endorses Smartphone Free Childhood"
+
+  - platform: facebook
+    url: https://www.facebook.com/profile.php?id=61558575583568
+    name: "Smartphone Free Childhood"
+    note: "The original UK-based organization on which Dzieciństwo Bez Smartfona is based"
+
+  - platform: facebook
+    url: https://www.facebook.com/FundacjaICO
+    name: "Instytut Cyfrowego Obywatelstwa"
+    note: "Fundacja promująca higienę cyfrową i publikująca m.in. książki i raporty dotyczące wpływu smartfonów na dzieciństwo, z którą fundacja Dzieciństwo Bez Smartfona ma podpisaną umowę o strategicznej współpracy"

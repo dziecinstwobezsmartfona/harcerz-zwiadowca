@@ -1,0 +1,271 @@
+"""The agent's long-term memory: a local SQLite file (data/memory.db by default).
+
+It remembers which accounts to watch and their posts it has already seen,
+which stories the digests already covered, and a log of runs.
+"""
+
+import json
+import sqlite3
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from .dedupe import content_hash, normalize_url
+from .models import Post
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS accounts (
+    id              INTEGER PRIMARY KEY,
+    platform        TEXT NOT NULL,
+    url             TEXT NOT NULL,                   -- normalized profile/page URL (the account's identity)
+    name            TEXT,
+    status          TEXT NOT NULL DEFAULT 'active',  -- active | candidate | rejected | paused
+    source          TEXT NOT NULL DEFAULT 'seed',    -- seed | manual | discovered
+    note            TEXT,
+    added_at        TEXT NOT NULL,
+    last_checked_at TEXT,
+    fail_count      INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (platform, url)
+);
+
+CREATE TABLE IF NOT EXISTS seen_items (
+    item_key        TEXT PRIMARY KEY,                -- normalized post URL, or 'hash:<content_hash>' without a URL
+    content_hash    TEXT,
+    platform        TEXT NOT NULL,
+    author          TEXT,
+    posted_at       TEXT,
+    first_seen_at   TEXT NOT NULL,
+    relevance       INTEGER,                         -- 0-10, filled in by the analysis step
+    published_on    TEXT                             -- digest date it was published in, if any
+);
+CREATE INDEX IF NOT EXISTS idx_seen_items_hash ON seen_items (content_hash);
+
+CREATE TABLE IF NOT EXISTS stories (
+    id              INTEGER PRIMARY KEY,
+    digest_date     TEXT NOT NULL,
+    title           TEXT NOT NULL,
+    summary         TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_stories_date ON stories (digest_date);
+
+CREATE TABLE IF NOT EXISTS runs (
+    id              INTEGER PRIMARY KEY,
+    started_at      TEXT NOT NULL,
+    finished_at     TEXT,
+    status          TEXT NOT NULL DEFAULT 'running', -- running | ok | failed
+    stats           TEXT,                            -- JSON
+    trace_url       TEXT
+);
+"""
+
+
+def now_iso() -> str:
+    return datetime.now(UTC).replace(microsecond=0).isoformat()
+
+
+class Memory:
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(self.path)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript(SCHEMA)
+        self.db.commit()
+
+    def close(self) -> None:
+        self.db.close()
+
+    def __enter__(self) -> "Memory":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    # ------------------------------------------------------------------ accounts
+
+    def add_account(
+        self,
+        platform: str,
+        url: str,
+        *,
+        name: str | None = None,
+        note: str | None = None,
+        status: str = "active",
+        source: str = "manual",
+    ) -> tuple[int, bool]:
+        """Add an account if it's new. Returns (account id, True if it was added)."""
+        key = normalize_url(url)
+        if not key:
+            raise ValueError(f"invalid account URL: {url!r}")
+        platform = platform.strip().lower()
+        row = self.db.execute("SELECT id FROM accounts WHERE platform=? AND url=?", (platform, key)).fetchone()
+        if row:
+            # keep the status (you may have paused it); refresh name/note if given
+            self.db.execute(
+                "UPDATE accounts SET name=COALESCE(?, name), note=COALESCE(?, note) WHERE id=?",
+                (name, note, row["id"]),
+            )
+            self.db.commit()
+            return row["id"], False
+        cur = self.db.execute(
+            "INSERT INTO accounts (platform, url, name, status, source, note, added_at) VALUES (?,?,?,?,?,?,?)",
+            (platform, key, name, status, source, note, now_iso()),
+        )
+        self.db.commit()
+        return int(cur.lastrowid), True
+
+    def import_accounts(self, yaml_path: str | Path) -> int:
+        """Add the accounts listed in config/accounts.yaml. Returns how many were new."""
+        data = yaml.safe_load(Path(yaml_path).read_text(encoding="utf-8")) or {}
+        added = 0
+        for acc in data.get("accounts") or []:
+            _, is_new = self.add_account(
+                acc["platform"], acc["url"], name=acc.get("name"), note=acc.get("note"), source="seed"
+            )
+            added += is_new
+        return added
+
+    def set_account_status(self, account_id: int, status: str) -> bool:
+        cur = self.db.execute("UPDATE accounts SET status=? WHERE id=?", (status, account_id))
+        self.db.commit()
+        return cur.rowcount > 0
+
+    def list_accounts(self, status: str | None = None) -> list[dict[str, Any]]:
+        if status:
+            rows = self.db.execute("SELECT * FROM accounts WHERE status=? ORDER BY platform, url", (status,))
+        else:
+            rows = self.db.execute("SELECT * FROM accounts ORDER BY status, platform, url")
+        return [dict(r) for r in rows]
+
+    def accounts_due(self, limit: int = 50, platforms: list[str] | None = None) -> list[dict[str, Any]]:
+        """Active accounts, least recently checked first (never-checked accounts come first)."""
+        sql = "SELECT * FROM accounts WHERE status='active'"
+        args: list[Any] = []
+        if platforms:
+            sql += f" AND platform IN ({','.join('?' * len(platforms))})"
+            args += platforms
+        sql += " ORDER BY last_checked_at IS NOT NULL, last_checked_at LIMIT ?"
+        return [dict(r) for r in self.db.execute(sql, (*args, limit))]
+
+    def mark_checked(self, account_id: int, *, ok: bool) -> None:
+        if ok:
+            self.db.execute("UPDATE accounts SET last_checked_at=?, fail_count=0 WHERE id=?", (now_iso(), account_id))
+        else:
+            self.db.execute(
+                "UPDATE accounts SET last_checked_at=?, fail_count=fail_count+1 WHERE id=?", (now_iso(), account_id)
+            )
+        self.db.commit()
+
+    # ------------------------------------------------------------------ seen posts
+
+    def filter_unseen(self, posts: list[Post], *, platform: str, author: str | None = None) -> list[dict[str, Any]]:
+        """Return only posts never seen before (same URL or same text), without duplicates within the batch.
+
+        Each returned item is the post as a dict plus 'item_key', 'content_hash', 'platform' and 'author'.
+        """
+        fresh: list[dict[str, Any]] = []
+        batch_keys: set[str] = set()
+        batch_hashes: set[str] = set()
+        for post in posts:
+            url_key = normalize_url(post.url)
+            text_hash = content_hash(post.text)
+            if not url_key and not text_hash:
+                continue  # no link and too little text to recognize it again: skip
+            item_key = url_key or f"hash:{text_hash}"
+
+            if item_key in batch_keys or (text_hash and text_hash in batch_hashes):
+                continue
+            if self.db.execute("SELECT 1 FROM seen_items WHERE item_key=?", (item_key,)).fetchone():
+                continue
+            if text_hash and self.db.execute("SELECT 1 FROM seen_items WHERE content_hash=?", (text_hash,)).fetchone():
+                continue
+
+            batch_keys.add(item_key)
+            if text_hash:
+                batch_hashes.add(text_hash)
+            fresh.append(
+                {
+                    **post.model_dump(),
+                    "item_key": item_key,
+                    "content_hash": text_hash,
+                    "platform": platform,
+                    "author": author,
+                }
+            )
+        return fresh
+
+    def remember_items(self, items: list[dict[str, Any]]) -> None:
+        """Store new items (relevant or not) so they're never analysed again.
+
+        Optional keys in each item: 'relevance' (0-10) and 'published_on' (digest date).
+        Re-remembering an item updates its relevance / published date.
+        """
+        ts = now_iso()
+        self.db.executemany(
+            """
+            INSERT INTO seen_items
+                (item_key, content_hash, platform, author, posted_at, first_seen_at, relevance, published_on)
+            VALUES (:item_key, :content_hash, :platform, :author, :posted_at, :first_seen_at, :relevance, :published_on)
+            ON CONFLICT (item_key) DO UPDATE SET
+                relevance    = COALESCE(excluded.relevance, seen_items.relevance),
+                published_on = COALESCE(excluded.published_on, seen_items.published_on)
+            """,
+            [
+                {
+                    "item_key": it["item_key"],
+                    "content_hash": it.get("content_hash"),
+                    "platform": it["platform"],
+                    "author": it.get("author"),
+                    "posted_at": it.get("posted_at"),
+                    "first_seen_at": ts,
+                    "relevance": it.get("relevance"),
+                    "published_on": it.get("published_on"),
+                }
+                for it in items
+            ],
+        )
+        self.db.commit()
+
+    def seen_count(self) -> int:
+        return self.db.execute("SELECT COUNT(*) FROM seen_items").fetchone()[0]
+
+    # ------------------------------------------------------------------ stories
+
+    def remember_stories(self, digest_date: str | date, stories: list[dict[str, Any]]) -> None:
+        """Replace the stories stored for a digest date (re-running a day doesn't duplicate them)."""
+        d = str(digest_date)
+        self.db.execute("DELETE FROM stories WHERE digest_date=?", (d,))
+        self.db.executemany(
+            "INSERT INTO stories (digest_date, title, summary) VALUES (?,?,?)",
+            [(d, s["title"], s.get("summary")) for s in stories],
+        )
+        self.db.commit()
+
+    def recent_stories(self, days: int = 21, before: str | date | None = None) -> list[dict[str, Any]]:
+        """Stories from the last `days` days (optionally only before a given date), newest first."""
+        since = (date.today() - timedelta(days=days)).isoformat()
+        sql = "SELECT digest_date, title, summary FROM stories WHERE digest_date >= ?"
+        args: list[Any] = [since]
+        if before:
+            sql += " AND digest_date < ?"
+            args.append(str(before))
+        return [dict(r) for r in self.db.execute(sql + " ORDER BY digest_date DESC, id", args)]
+
+    # ------------------------------------------------------------------ runs
+
+    def start_run(self, trace_url: str | None = None) -> int:
+        cur = self.db.execute("INSERT INTO runs (started_at, trace_url) VALUES (?,?)", (now_iso(), trace_url))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def finish_run(self, run_id: int, status: str, stats: dict[str, Any] | None = None) -> None:
+        self.db.execute(
+            "UPDATE runs SET finished_at=?, status=?, stats=? WHERE id=?",
+            (now_iso(), status, json.dumps(stats or {}, ensure_ascii=False, default=str), run_id),
+        )
+        self.db.commit()
+
+    def recent_runs(self, limit: int = 10) -> list[dict[str, Any]]:
+        return [dict(r) for r in self.db.execute("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,))]
