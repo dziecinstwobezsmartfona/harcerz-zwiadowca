@@ -59,7 +59,8 @@ class FakeApiStore:
         self.calls = []
 
     def summary(self):
-        return {"pending_items": 3, "pending_proposals": {"add": 1, "remove": 1},
+        return {"pending_items": 3, "review_window_days": 28, "pending_since": date(2026, 11, 2),
+                "pending_proposals": {"add": 1, "remove": 1},
                 "latest_digest": {k: self.digests[1][k] for k in ("id", "digest_date", "headline", "langsmith_trace_url")}}
 
     def list_digests(self, limit=50, before=None):
@@ -233,6 +234,7 @@ def test_cursor_round_trip_and_garbage(api):
 def test_summary(api):
     body = get(api, "/v1/summary").json()
     assert body["pending_items"] == 3 and body["pending_proposals"] == {"add": 1, "remove": 1}
+    assert body["review_window_days"] == 28 and body["pending_since"] == "2026-11-02"
     assert body["latest_digest"]["digest_date"] == "2026-11-30"
 
 

@@ -68,7 +68,8 @@ class PostgresApiStore(PostgresAccountStore):
 
     def summary(self, window_days: int | None = None) -> dict[str, Any]:
         """Counts for the panel's overview and nav badge. Pending items only from digests in the review window."""
-        since = date.today() - timedelta(days=window_days or config.HARCERZ_REVIEW_WINDOW_DAYS)
+        window_days = window_days or config.HARCERZ_REVIEW_WINDOW_DAYS
+        since = date.today() - timedelta(days=window_days)
         with self._cursor() as cur:
             cur.execute(
                 "SELECT count(*) AS n FROM digest_items i JOIN digests d ON d.id = i.digest_id "
@@ -82,6 +83,8 @@ class PostgresApiStore(PostgresAccountStore):
             latest = cur.fetchone()
         return {
             "pending_items": pending_items,
+            "review_window_days": window_days,
+            "pending_since": since,
             "pending_proposals": {"add": proposals.get("add", 0), "remove": proposals.get("remove", 0)},
             "latest_digest": latest,
         }

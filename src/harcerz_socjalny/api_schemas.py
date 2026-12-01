@@ -111,6 +111,8 @@ class PendingProposals(BaseModel):
 
 class Summary(BaseModel):
     pending_items: int = Field(description="Pending items in digests from the review window")
+    review_window_days: int = Field(description="Length of the review window (HARCERZ_REVIEW_WINDOW_DAYS)")
+    pending_since: date = Field(description="First digest date counted in pending_items (GET /v1/items?since=...)")
     pending_proposals: PendingProposals
     latest_digest: LatestDigest | None
 
