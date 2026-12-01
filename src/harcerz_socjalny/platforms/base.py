@@ -25,7 +25,8 @@ class BrowserSpec:
 class Platform:
     name: str  # the value stored in accounts.platform
     hosts: tuple[str, ...]  # sites that belong to the platform (subdomains included); used by for_link()
-    reader: str  # reader kind, a key of reader.READERS ("browser"; later e.g. "feed")
+    reader: str  # reader kind, a key of reader.READERS ("browser", "feed")
+    example: str  # an account URL in the stored form (docs and the contract test in tests/test_platforms.py)
     # link -> the normalized URL of the account it belongs to, or None. With from_posts=False, links to an
     # account's content (posts, videos) give None.
     account_url: Callable[..., str | None]
@@ -33,6 +34,8 @@ class Platform:
     search_filter: str | None = None  # added to web-search queries in discovery; None: not searched
     title_suffixes: tuple[str, ...] = ()  # stripped from search result titles ("Fundacja X | Facebook")
     browser: BrowserSpec | None = None  # required when reader == "browser"
+    catch_all: bool = False  # owns every link no other platform owns (websites); hosts stays empty
+    discoverable: bool = True  # discovery may propose accounts found in mentions (False: leads are only recorded)
 
     def owns_host(self, host: str | None) -> bool:
         host = (host or "").lower()

@@ -1,25 +1,22 @@
 """Read one account with the reader its platform declares, traced as one unit in LangSmith.
 
 A reader kind is a function (url, memory, platform, model) -> ReadResult. Browser platforms use
-read_browser_account: a browser snapshot of unseen posts, then model extraction.
+read_browser_account: a browser snapshot of unseen posts, then model extraction. Websites use
+feeds.read_feed_account: their RSS/Atom feed, no browser and no model.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
 
 from langsmith import get_current_run_tree, traceable
 
 from . import platforms
 from .browser import snapshot_account
 from .extract import extract_posts
+from .feeds import read_feed_account
 from .memory import Memory
-from .models import AccountPage
+from .models import AccountPage, ReadResult
 
-
-@dataclass
-class ReadResult:
-    page: AccountPage
-    stats: dict
+__all__ = ["READERS", "AccountPage", "ReadResult", "read_account", "read_browser_account"]
 
 
 def read_browser_account(url: str, memory: Memory | None, platform: str, model=None) -> ReadResult:
@@ -34,7 +31,7 @@ def read_browser_account(url: str, memory: Memory | None, platform: str, model=N
 
 
 # Reader kinds (Platform.reader) -> reader. tests/test_platforms.py checks every platform's kind is here.
-READERS: dict[str, Callable[..., ReadResult]] = {"browser": read_browser_account}
+READERS: dict[str, Callable[..., ReadResult]] = {"browser": read_browser_account, "feed": read_feed_account}
 
 
 @traceable(name="read_account")

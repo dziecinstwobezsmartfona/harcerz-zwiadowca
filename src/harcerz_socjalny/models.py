@@ -1,5 +1,6 @@
 """Schemas for structured output from a social media page"""
 
+from dataclasses import dataclass
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -40,6 +41,14 @@ class AccountPage(BaseModel):
     )
     blocked_reason: str | None = Field(None, description="Short description of what blocked the page")
     posts: list[Post] = Field(default_factory=list)
+
+
+@dataclass
+class ReadResult:
+    """What a reader (reader.READERS) returns for one account."""
+
+    page: AccountPage
+    stats: dict
 
 
 # ---------------------------------------------------------------- triage

@@ -26,6 +26,7 @@ build-backend = "uv_build"
 # (README, systemd units, CI) need no flags. The API container installs only `--no-default-groups --group api`.
 [dependency-groups]
 agent = [
+    "feedparser>=6.0.14",
     "httpx>=0.29.0",
     "langchain>=1.5.2",
     "langchain-openai>=1.8.5",
@@ -33,6 +34,7 @@ agent = [
     "langsmith>=0.16.2",
     "playwright>=1.65.2",
     "pyyaml>=6.0.4",
+    "trafilatura>=2.4.0",
 ]
 api = [
     "fastapi>=0.165.0",

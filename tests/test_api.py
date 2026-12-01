@@ -6,7 +6,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from harcerz_socjalny import config
+from harcerz_socjalny import config, platforms
 from harcerz_socjalny.accounts import DECISIONS, PendingProposalError
 from harcerz_socjalny.api import Client, create_app, decode_cursor, encode_cursor, parse_tokens
 from harcerz_socjalny.api_store import _page
@@ -135,12 +135,11 @@ class FakeApiStore:
         return {**p, "account_status": new_status}
 
     def add_account(self, platform, url, *, name=None, note=None):
-        if "facebook.com/" not in url:
-            raise ValueError(f"invalid account URL: {url!r}")
+        url = platforms.account_url(platform, url)  # the real rule: ValueError for an unknown platform or a non-account
         existing = next((a for a in self.accounts if a["url"] == url), None)
         if existing:
             return existing["id"], False
-        new = account(max(a["id"] for a in self.accounts) + 1, url=url, name=name, note=note)
+        new = account(max(a["id"] for a in self.accounts) + 1, platform=platform, url=url, name=name, note=note)
         self.accounts.append(new)
         return new["id"], True
 
@@ -364,6 +363,17 @@ def test_add_account(api, store):
     assert send(api, "POST", "/v1/accounts", {"url": "not a url"}).status_code == 422
     assert send(api, "POST", "/v1/accounts", {"platform": "tiktok", "url": "https://tiktok.com/@x"}).status_code == 422
     assert send(api, "POST", "/v1/accounts", {"url": ""}).status_code == 422
+
+
+def test_add_account_takes_the_platform_from_the_url(api, store):
+    r = send(api, "POST", "/v1/accounts", {"url": "https://www.example.org/blog/post-1", "name": "Blog"})
+    assert r.status_code == 201 and r.json()["platform"] == "web" and r.json()["url"] == "https://example.org/"
+    r = send(api, "POST", "/v1/accounts", {"url": "https://www.facebook.com/FundacjaX/posts/pfbid1"})
+    assert r.status_code == 201 and r.json()["platform"] == "facebook" and r.json()["url"] == "https://facebook.com/FundacjaX"
+    r = send(api, "POST", "/v1/accounts", {"platform": "web", "url": "https://www.facebook.com/FundacjaY"})
+    assert r.status_code == 422, "an explicit platform is not overridden"
+    r = send(api, "POST", "/v1/accounts", {"url": "https://wiadomosci.onet.pl/kraj/x"})
+    assert r.status_code == 422 and "not a web account" in r.json()["detail"]
 
 
 def test_edit_account(api, store):

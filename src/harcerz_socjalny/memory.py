@@ -65,6 +65,12 @@ CREATE TABLE IF NOT EXISTS mentions (
 );
 CREATE INDEX IF NOT EXISTS idx_mentions_seen_on ON mentions (seen_on);
 
+CREATE TABLE IF NOT EXISTS feeds (
+    account_url     TEXT PRIMARY KEY,                -- a web account (platforms/web.py)
+    feed_url        TEXT NOT NULL,                   -- its RSS/Atom feed, found by feeds.discover_feed
+    found_at        TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS runs (
     id              INTEGER PRIMARY KEY,
     started_at      TEXT NOT NULL,
@@ -279,14 +285,17 @@ class Memory:
     # ------------------------------------------------------------------ mentions (for discovery)
 
     def remember_mentions(self, seen_on: str | date, items: list[dict[str, Any]]) -> int:
-        """Store the accounts that these (relevant) items shared from or mentioned. Only references whose link is
-        an account on a known platform are kept (with that platform), never the item's own account.
+        """Store the accounts that these (relevant) items shared from or mentioned, and the sites they linked to
+        (external_link -> a web account). Only references whose link is an account on a known platform are kept
+        (with that platform), never the item's own account.
         Returns how many references it found."""
         rows = []
         for it in items:
             refs = list(it.get("mentioned_accounts") or [])
             if it.get("shared_from"):
                 refs.append(it["shared_from"])
+            if it.get("external_link"):
+                refs.append({"name": None, "url": it["external_link"]})  # a linked site: a lead for web discovery
             own = account_key(it.get("account_url"))
             for ref in refs:
                 platform = platforms.for_link(ref.get("url"))
@@ -306,6 +315,24 @@ class Memory:
     def recent_mentions(self, since: str | date) -> list[dict[str, Any]]:
         sql = "SELECT * FROM mentions WHERE seen_on >= ? ORDER BY seen_on, item_key"
         return [dict(r) for r in self.db.execute(sql, (str(since),))]
+
+    # ------------------------------------------------------------------ feeds (web accounts)
+
+    def feed_url(self, account_url: str) -> str | None:
+        row = self.db.execute("SELECT feed_url FROM feeds WHERE account_url=?", (account_url,)).fetchone()
+        return row["feed_url"] if row else None
+
+    def remember_feed(self, account_url: str, feed_url: str) -> None:
+        self.db.execute(
+            "INSERT INTO feeds (account_url, feed_url, found_at) VALUES (?,?,?) "
+            "ON CONFLICT (account_url) DO UPDATE SET feed_url=excluded.feed_url, found_at=excluded.found_at",
+            (account_url, feed_url, now_iso()),
+        )
+        self.db.commit()
+
+    def forget_feed(self, account_url: str) -> None:
+        self.db.execute("DELETE FROM feeds WHERE account_url=?", (account_url,))
+        self.db.commit()
 
     # ------------------------------------------------------------------ stories
 

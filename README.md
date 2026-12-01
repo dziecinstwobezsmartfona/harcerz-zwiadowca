@@ -3,8 +3,8 @@
 [![CI](https://github.com/dziecinstwobezsmartfona/harcerz-socjalny/actions/workflows/ci.yml/badge.svg)](https://github.com/dziecinstwobezsmartfona/harcerz-socjalny/actions/workflows/ci.yml)
 
 A local AI agent for the Polish NGO **Dzieciństwo Bez Smartfona** ("Smartphone-Free Childhood").
-Once a day it reads the social media accounts the foundation follows (Facebook for now), keeps only posts it has
-not seen before, scores how relevant they are to the foundation's mission, and writes a short daily digest
+Once a day it reads the accounts the foundation follows (Facebook pages, and blogs and websites through their
+RSS/Atom feeds), keeps only posts it has not seen before, scores how relevant they are to the foundation's mission, and writes a short daily digest
 **in Polish**: the main stories, why they matter, and ideas for articles or posts. The digest is published to
 Supabase, which serves as a backend Postgres database for the foundation's front-end. Readers' verdicts on the posts flow back and help the agent
 decide which accounts are worth following, and it proposes new ones it finds.
@@ -30,6 +30,7 @@ flowchart LR
     end
 
     browser --> fb["Facebook pages"]
+    agent --> sites["Blogs and websites<br/>RSS/Atom feeds over HTTP"]
     agent --> llm["OpenAI via LangChain<br/>small model: extraction<br/>large model: judgment"]
     agent --> serper["Serper web search<br/>account discovery"]
     agent -. traces .-> langsmith["LangSmith"]
@@ -43,7 +44,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    A["select_accounts<br/>sync accounts from Supabase"] --> B["read_accounts<br/>browser snapshot of unseen posts,<br/>small model extracts them"]
+    A["select_accounts<br/>sync accounts from Supabase"] --> B["read_accounts<br/>Facebook: browser snapshot of unseen posts,<br/>small model extracts them<br/>websites: new feed entries, no model"]
     B --> C["dedupe<br/>normalized URL + text hash"]
     C --> D["triage<br/>large model scores 0-10<br/>and assigns a category"]
     D --> E["digest<br/>large model writes the<br/>Polish digest from posts >= min_relevance"]
@@ -73,6 +74,10 @@ flowchart LR
 - **Few tokens per post.** Each post is snapshotted separately from the page's accessibility tree, scrolling stops
   once already-seen posts appear, interface clutter is stripped
   ([snapshot_filter.py](src/harcerz_socjalny/snapshot_filter.py)), and only unseen posts reach the small model.
+- **Websites cost no model call.** A site is read through its RSS/Atom feed ([feeds.py](src/harcerz_socjalny/feeds.py)):
+  the feed's full text when it has it, otherwise the article's main text (trafilatura, only where robots.txt allows),
+  capped at 1500 characters. Links shared in relevant posts are remembered as leads for discovering new sites
+  (national news portals and social networks excluded).
 - **Each post is processed once**, keyed by its normalized URL and a hash of its text (Facebook sometimes shows the
   same post under different links).
 - **Structured output everywhere** (`with_structured_output` and Pydantic models). The digest model cites posts by
@@ -100,6 +105,7 @@ src/harcerz_socjalny/
   snapshot_filter.py  shrink snapshots before they reach a model
   extract.py          small model: snapshots -> structured posts
   reader.py           reads one account with its platform's reader (browser + extraction for Facebook)
+  feeds.py            the feed reader for websites: RSS/Atom, article text, no model
   dedupe.py           stable keys for posts
   analyze.py          large model: triage and the Polish digest
   publish.py          Supabase publisher + local outbox
@@ -140,7 +146,13 @@ uv run harcerz-socjalny --review-accounts --no-discovery --dry-run
 uv run python scripts/accounts.py proposals   # list open proposals
 uv run python scripts/accounts.py accept <id> # or: dismiss <id>
 uv run python scripts/accounts.py list --status active
+uv run python scripts/accounts.py add https://example.org --name "Blog X"   # platform taken from the URL
+uv run python scripts/try_feed.py https://example.org                       # read a site's feed, nothing saved
 ```
+
+Websites have three settings in `.env` (see [.env.example](.env.example)): `HARCERZ_WEB_MAX_ARTICLES` (10 new
+articles per site per run), `HARCERZ_WEB_MAX_AGE_DAYS` (14: older feed entries are skipped) and
+`HARCERZ_WEB_MAX_CHARS` (1500 characters of article text per post).
 
 To try it without touching the real memory or Supabase, point it at a throwaway database and outbox:
 
@@ -181,8 +193,9 @@ every push.
 
 ## Limitations
 
-- Facebook only so far. A new platform is a module in `src/harcerz_socjalny/platforms/` plus, if it isn't read in
-  the browser, a reader in `reader.py` (plan: [docs/plans/platforms-roadmap.md](docs/plans/platforms-roadmap.md)).
+- Facebook and websites with an RSS/Atom feed so far. A site without a feed is reported as a failed check. A new
+  platform is a module in `src/harcerz_socjalny/platforms/` plus, if it isn't read in the browser, a reader in
+  `reader.py`. Sites are not yet proposed by discovery: linked sites are only recorded as leads.
 - It reads Facebook's page through the accessibility tree, so a big change to Facebook's interface can break the
   browser step (the extraction step reports a blocked or empty page rather than inventing posts).
 - Facebook sometimes shows the same post under a different link; the text hash catches it, at the cost of one

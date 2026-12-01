@@ -14,6 +14,7 @@ uv run ruff check                               # lint (must stay clean; CI runs
 uv run harcerz-socjalny [--limit N]             # daily run
 uv run harcerz-socjalny --review-accounts [--no-cleanup] [--no-discovery] [--max-candidates N] [--dry-run]
 uv run python scripts/accounts.py ...           # accept/dismiss proposals, manage accounts (until the front-end does it)
+uv run python scripts/try_feed.py <site> ...    # read websites with the real feed reader (no memory, model or Supabase)
 uv run harcerz-api                              # HTTP API for the DBS admin panel and downstream agents (PORT, default 8000)
 scripts/check_api_image.sh                      # build the API Docker image (Railway) and smoke-test it without a database; CI runs it
 scripts/check_api_db.sh                         # the API's SQL + the harcerz_api role on a throwaway Postgres in Docker; CI runs it
@@ -23,13 +24,17 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
 ## Architecture (src/harcerz_socjalny)
 - `__init__.py` CLI. `config.py` all settings, read from `.env` (import it first).
 - Daily run, `pipeline.py` (linear LangGraph): select_accounts -> read_accounts -> dedupe -> triage -> digest -> publish -> remember.
-- Platforms: `platforms/` = registry (`get`, `names`, `for_link`, `account_url`) + one module per platform
-  (`facebook.py`): hosts, account-URL rule, post links, search filter, `BrowserSpec` (post-marking JS, "See more",
-  clutter, redirect unwrapping). Stdlib only (the API imports it via `accounts.py`). `Platform.reader` names a reader
-  kind in `reader.READERS`.
+- Platforms: `platforms/` = registry (`get`, `names`, `for_link`, `account_url`) + one module per platform:
+  `facebook.py` (hosts, account-URL rule, post links, search filter, `BrowserSpec`: post-marking JS, "See more",
+  clutter, redirect unwrapping) and `web.py` (the catch-all: any other site; account = `https://<host>/`, or
+  `host/@name` on medium/substack; `NOT_SITES` = never followed: national news portals, social networks, shorteners...).
+  Stdlib only (the API imports it via `accounts.py`). `Platform.reader` names a reader kind in `reader.READERS`;
+  `discoverable=False` (web) = mentions are recorded as leads but discovery doesn't propose them.
 - Reading: `reader.read_account` dispatches on the platform's reader kind. Kind "browser": `browser.py` (Playwright,
   persistent profile, per-post aria snapshots, stops at seen posts) -> `snapshot_filter.py` (strip clutter)
-  -> `extract.py` (SMALL_MODEL -> `models.Post`).
+  -> `extract.py` (SMALL_MODEL -> `models.Post`). Kind "feed": `feeds.py` (RSS/Atom discovery, cached in the local
+  `feeds` table; full text from the feed, else the article via trafilatura if robots.txt allows, else the summary;
+  title + text capped at HARCERZ_WEB_MAX_CHARS; no feed = blocked page; no model).
 - `dedupe.py` keys (normalized URL + text hash; link hygiene for any URL, incl. Facebook's parameters). `analyze.py` triage + digest (LARGE_MODEL).
 - `publish.py` SupabasePublisher + local Outbox. `memory.py` local SQLite. `accounts.py` PostgresAccountStore
   (accounts, verdicts, proposal decisions; optional connection pool). `api_store.py` PostgresApiStore: the API's read queries.
@@ -44,7 +49,7 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
 
 ## Invariants (don't break these without discussing)
 - Supabase is the source of truth for accounts; the local copy is synced at the start of each run
-  (without SUPABASE_DB_URL it is seeded from config/accounts.yaml).
+  (without SUPABASE_DB_URL the local copy is used as it is: seed it once with scripts/import_accounts.py).
 - Every finished run publishes a digest, also with 0 new posts or all accounts failed. A "no news" digest needs no
   model call and never replaces an existing digest for that date; otherwise a later run replaces the day's digest,
   keeping items that already have a reader verdict.
@@ -82,7 +87,8 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
 ## Testing
 - Tests never touch a browser, an LLM, the network or real data: `run_daily()` / `run_review()` take fakes
   (tests/test_pipeline.py, tests/test_review.py with a FakeStore), analyze tests use a FakeModel (tests/test_analyze.py),
-  memory tests use a tmp SQLite file. tests/conftest.py blanks SUPABASE_DB_URL and SERPER_API_KEY and turns off tracing.
+  memory tests use a tmp SQLite file, feed tests a FakeWeb `fetch` with fixture XML/HTML (tests/test_feeds.py).
+  tests/conftest.py blanks SUPABASE_DB_URL and SERPER_API_KEY and turns off tracing.
 - New behaviour gets tests in the same style. Run `uv run pytest` and `uv run ruff check` before reporting done.
 - SQL against the real Supabase is checked by scripts the user runs: scripts/try_publish.py (date 2000-01-01),
   scripts/try_accounts.py (test accounts), scripts/try_api.py (API store, as HARCERZ_API_DB_URL if set, then also the role's limits; `--seed-only` / `--cleanup`),
@@ -106,5 +112,6 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
 - Facebook UI changes can break the browser step (extraction then reports a blocked/empty page).
 - Other platforms: add a module in `platforms/` and register it (tests/test_platforms.py runs a contract test on
   every platform); a non-browser source also needs a reader kind in `reader.READERS`. Accounts are stored by the
-  platform's account rule (`platforms.account_url`). Roadmap (web, research, social): docs/plans/platforms-roadmap.md;
-  step 1 (adapter refactor, done): docs/plans/platform-adapters.md.
+  platform's account rule (`platforms.account_url`) in `normalize_url`'s form (a site's root keeps its `/`, or sync
+  would change it). Roadmap (web, research, social): docs/plans/platforms-roadmap.md; step 1 (adapters) and step 2
+  (web feeds) are done: docs/plans/platform-adapters.md, docs/plans/web-feeds.md.

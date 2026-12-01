@@ -169,8 +169,10 @@ def build_review_graph(
                 found, search_errors = search_accounts(queries, search, platform)
                 hits += found
                 errors += search_errors
+        # leads to platforms that aren't discoverable yet (web, until the site check) are only recorded
+        discoverable = {name for name in platforms.names() if platforms.get(name).discoverable}
         candidates = rank_candidates(
-            memory.recent_mentions(since),
+            [m for m in memory.recent_mentions(since) if m["platform"] in discoverable],
             selected_keys(state["reviewed"]),
             hits,
             known_accounts(state["accounts"], s, today),

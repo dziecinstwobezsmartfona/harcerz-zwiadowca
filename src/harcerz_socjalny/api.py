@@ -28,7 +28,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from . import config
+from . import config, platforms
 from .accounts import PendingProposalError, proposal_outcome
 from .api_schemas import (
     Account,
@@ -306,7 +306,10 @@ def decide_proposal(proposal_id: int, body: Decision, store: Store):
          responses={409: {"model": AccountConflict, "description": "The account already exists (restore it with PATCH)"}})
 def add_account(body: NewAccount, store: Store):
     try:
-        account_id, inserted = store.add_account(body.platform, body.url, name=body.name or None, note=body.note or None)
+        platform = body.platform or getattr(platforms.for_link(body.url), "name", None)
+        if platform is None:
+            raise ValueError(f"can't tell the platform of {body.url!r}: send platform")
+        account_id, inserted = store.add_account(platform, body.url, name=body.name or None, note=body.note or None)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     account = store.find_account(account_id)

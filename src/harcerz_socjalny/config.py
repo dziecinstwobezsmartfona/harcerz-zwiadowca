@@ -29,6 +29,11 @@ HARCERZ_MAX_ACCOUNTS = int(os.getenv("HARCERZ_MAX_ACCOUNTS", "50"))
 HARCERZ_FOCUS_FILE = _path("HARCERZ_FOCUS_FILE", "config/focus.md")
 HARCERZ_MIN_RELEVANCE = int(os.getenv("HARCERZ_MIN_RELEVANCE", "7"))  # posts below this score stay out of the digest
 
+# Websites (platform "web", feeds.py): RSS/Atom feeds, no browser and no model
+HARCERZ_WEB_MAX_ARTICLES = int(os.getenv("HARCERZ_WEB_MAX_ARTICLES", "10"))  # new articles per site per run, newest first
+HARCERZ_WEB_MAX_AGE_DAYS = int(os.getenv("HARCERZ_WEB_MAX_AGE_DAYS", "14"))  # older feed entries are skipped
+HARCERZ_WEB_MAX_CHARS = int(os.getenv("HARCERZ_WEB_MAX_CHARS", "1500"))  # article text kept per post
+
 # Weekly account review (review.py): clean-up proposals and discovery of new accounts
 HARCERZ_REVIEW_WINDOW_DAYS = int(os.getenv("HARCERZ_REVIEW_WINDOW_DAYS", "28"))  # how far back the review looks
 HARCERZ_REVIEW_MIN_CHECKS = int(os.getenv("HARCERZ_REVIEW_MIN_CHECKS", "7"))  # checks needed before judging an account

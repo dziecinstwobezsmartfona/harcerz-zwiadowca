@@ -4,7 +4,7 @@
     uv run python scripts/accounts.py proposals [--all]
     uv run python scripts/accounts.py accept <proposal id>      # add: account becomes active; remove: removed
     uv run python scripts/accounts.py dismiss <proposal id>     # add: account is rejected; remove: stays active
-    uv run python scripts/accounts.py add <url> [--name NAME] [--note NOTE]
+    uv run python scripts/accounts.py add <url> [--platform facebook|web] [--name NAME] [--note NOTE]
     uv run python scripts/accounts.py status <account id> <active|paused|removed|...>
     uv run python scripts/accounts.py review <digest item id> <selected|rejected|pending>
 """
@@ -12,7 +12,7 @@
 import argparse
 import json
 
-from harcerz_socjalny import config
+from harcerz_socjalny import config, platforms
 from harcerz_socjalny.accounts import ACCOUNT_STATUSES, REVIEW_STATUSES, PostgresAccountStore
 
 
@@ -38,6 +38,7 @@ def main() -> None:
         sub.add_parser(name).add_argument("proposal_id", type=int)
     p = sub.add_parser("add")
     p.add_argument("url")
+    p.add_argument("--platform", choices=platforms.names(), help="default: the platform the URL belongs to")
     p.add_argument("--name")
     p.add_argument("--note")
     p = sub.add_parser("status")
@@ -51,7 +52,7 @@ def main() -> None:
     store = PostgresAccountStore(config.SUPABASE_DB_URL)
     if args.cmd == "list":
         for acc in store.list_accounts(args.status):
-            print(f"[{acc['id']}] {acc['status']:<12} {acc['source']:<10} {acc['url']}  {acc['name'] or ''}")
+            print(f"[{acc['id']}] {acc['status']:<12} {acc['source']:<10} {acc['platform']:<9} {acc['url']}  {acc['name'] or ''}")
     elif args.cmd == "proposals":
         for prop in store.proposals(None if args.all else "pending"):
             show_proposal(prop)
@@ -62,8 +63,11 @@ def main() -> None:
         else:
             print(f"Proposal {args.proposal_id} {result['status']}; account status: {result['account_status'] or 'unchanged'}")
     elif args.cmd == "add":
-        acc_id, is_new = store.add_account("facebook", args.url, name=args.name, note=args.note)
-        print(f"Account {acc_id} {'added' if is_new else 'already exists'}.")
+        platform = args.platform or getattr(platforms.for_link(args.url), "name", None)
+        if platform is None:
+            parser.error(f"can't tell the platform of {args.url!r}: pass --platform")
+        acc_id, is_new = store.add_account(platform, args.url, name=args.name, note=args.note)
+        print(f"Account {acc_id} ({platform}) {'added' if is_new else 'already exists'}.")
     elif args.cmd == "status":
         print("Updated." if store.set_status(args.account_id, args.status) else "No such account.")
     elif args.cmd == "review":

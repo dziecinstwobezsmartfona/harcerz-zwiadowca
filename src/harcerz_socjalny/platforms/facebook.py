@@ -108,6 +108,7 @@ FACEBOOK = Platform(
     name="facebook",
     hosts=("facebook.com", "fb.com", "fb.watch"),
     reader="browser",
+    example="https://facebook.com/FundacjaICO",
     account_url=account_url_from_link,
     post_link=POST_LINK,
     search_filter="site:facebook.com",

@@ -162,9 +162,40 @@ def test_mentions_are_stored_with_the_mentioned_accounts_platform(mem):
         "account_url": "https://example.com",
         "mentioned_accounts": [
             {"name": "Fundacja B", "url": "https://www.facebook.com/FundacjaB"},
-            {"name": "Elsewhere", "url": "https://example.org/team"},  # no known platform
+            {"name": "Elsewhere", "url": "https://example.org/team"},  # a site: web
         ],
     }
-    assert mem.remember_mentions("2026-11-30", [item]) == 1
+    assert mem.remember_mentions("2026-11-30", [item]) == 2
+    assert sorted((r["account_url"], r["platform"]) for r in mem.recent_mentions("2026-11-01")) == \
+        [("https://example.org/", "web"), ("https://facebook.com/FundacjaB", "facebook")]
+
+
+def test_linked_sites_become_web_leads(mem):
+    item = {
+        "item_key": "https://facebook.com/fundacjaa/posts/1", "platform": "facebook", "relevance": 9,
+        "account_url": "https://facebook.com/fundacjaa", "mentioned_accounts": [],
+        "external_link": "https://www.badania.example.edu/raport-2026?utm_source=fb",
+    }
+    portal = {**item, "item_key": "https://facebook.com/fundacjaa/posts/2",
+              "external_link": "https://wiadomosci.onet.pl/kraj/x"}  # national portals are never leads
+    own = {"item_key": "https://example.org/a", "platform": "web", "relevance": 9,
+           "account_url": "https://example.org/", "external_link": "https://example.org/b"}  # its own site
+    assert mem.remember_mentions("2026-11-30", [item, portal, own]) == 1
     assert [(r["account_url"], r["platform"]) for r in mem.recent_mentions("2026-11-01")] == \
-        [("https://facebook.com/FundacjaB", "facebook")]
+        [("https://badania.example.edu/", "web")]
+
+
+def test_feed_cache(mem):
+    assert mem.feed_url("https://example.org/") is None
+    mem.remember_feed("https://example.org/", "https://example.org/feed")
+    mem.remember_feed("https://example.org/", "https://example.org/rss.xml")
+    assert mem.feed_url("https://example.org/") == "https://example.org/rss.xml"
+    mem.forget_feed("https://example.org/")
+    assert mem.feed_url("https://example.org/") is None
+
+
+def test_add_web_account_stores_the_site(mem):
+    mem.add_account("web", "https://www.example.org/blog/post-1")
+    assert [(a["platform"], a["url"]) for a in mem.list_accounts()] == [("web", "https://example.org/")]
+    with pytest.raises(ValueError, match="not a web account"):
+        mem.add_account("web", "https://www.onet.pl")

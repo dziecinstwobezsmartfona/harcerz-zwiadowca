@@ -8,7 +8,7 @@ from harcerz_socjalny.platforms.facebook import account_url_from_link as acc
 
 
 def test_registry_lists_and_finds_platforms():
-    assert platforms.names() == ("facebook",)
+    assert platforms.names() == ("facebook", "web")
     assert platforms.get("facebook").name == "facebook"
     assert platforms.get(" Facebook ").name == "facebook"
     with pytest.raises(ValueError, match="unsupported platform"):
@@ -18,7 +18,9 @@ def test_registry_lists_and_finds_platforms():
 def test_for_link_finds_the_platform_by_host():
     for url in ("https://www.facebook.com/x", "https://m.facebook.com/x", "https://fb.watch/abc", "facebook.com/x"):
         assert platforms.for_link(url).name == "facebook", url
-    for url in ("https://example.com/facebook.com", "https://notfacebook.com/x", None, ""):
+    for url in ("https://example.com/facebook.com", "https://notfacebook.com/x", "blog.example.org/post"):
+        assert platforms.for_link(url).name == "web", url  # the catch-all
+    for url in (None, "", "   "):
         assert platforms.for_link(url) is None, url
 
 
@@ -31,16 +33,22 @@ def test_account_url_uses_the_platform_rule():
         platforms.account_url("myspace", "https://myspace.com/x")
 
 
+def test_only_one_catch_all_and_web_is_not_discoverable_yet():
+    assert [n for n in platforms.names() if platforms.get(n).catch_all] == ["web"]
+    assert not platforms.get("web").discoverable and platforms.get("facebook").discoverable
+
+
 @pytest.mark.parametrize("name", platforms.names())
 def test_every_platform_meets_the_contract(name):
     p = platforms.get(name)
-    assert p.hosts and all(h == h.lower() and "/" not in h for h in p.hosts)
+    assert bool(p.hosts) != p.catch_all, "a platform owns hosts, or it is the catch-all"
+    assert all(h == h.lower() and "/" not in h for h in p.hosts)
     assert p.reader in reader.READERS, "the reader kind has a reader"
     if p.reader == "browser":
         assert p.browser is not None, "browser platforms need browser settings"
         assert "data-harcerz-post" in p.browser.mark_posts_js
-    sample = f"https://{p.hosts[0]}/someaccount"
-    url = p.account_url(sample)
+    url = p.account_url(p.example)
+    assert url == p.example, "the example is in the stored form"
     assert url == normalize_url(url), "account URLs are normalized"
     assert p.account_url(url) == url, "the rule is idempotent on its own output"
     assert platforms.for_link(url) is p
@@ -70,7 +78,7 @@ def test_read_account_rejects_unknown_platforms_and_reader_kinds(monkeypatch):
 def test_review_searches_platforms_with_a_search_filter():
     from harcerz_socjalny.review import searchable_platforms
 
-    assert searchable_platforms() == ["facebook"]
+    assert searchable_platforms() == ["facebook"]  # web has no search filter (step 4)
 
 
 # ---------------------------------------------------------------- facebook
@@ -104,3 +112,38 @@ def test_not_account_links():
                 "https://www.facebook.com/events/5", "https://www.facebook.com/", "https://example.com/page",
                 "https://www.facebook.com/profile.php", None, ""):
         assert acc(url) is None, url
+
+
+# ---------------------------------------------------------------- web
+
+
+def test_web_account_is_the_site():
+    site = platforms.get("web").account_url
+    assert site("https://www.Example.org/blog/2026/11/post?utm_source=fb") == "https://example.org/"
+    assert site("http://blog.example.org") == "https://blog.example.org/"
+    assert site("example.org/about") == "https://example.org/"
+    assert site("https://autor.substack.com/p/tekst") == "https://autor.substack.com/"
+    assert site("https://medium.com/@Autor/some-post-123") == "https://medium.com/@Autor"
+    assert site("https://substack.com/@autor") == "https://substack.com/@autor"
+
+
+def test_web_from_posts_false_accepts_only_the_root():
+    site = platforms.get("web").account_url
+    assert site("https://example.org/", from_posts=False) == "https://example.org/"
+    assert site("https://example.org/post", from_posts=False) is None
+    assert site("https://medium.com/@autor/post", from_posts=False) is None
+
+
+def test_web_rejects_links_that_are_not_sites():
+    site = platforms.get("web").account_url
+    for url in ("https://wiadomosci.onet.pl/kraj/artykul", "https://www.wp.pl", "https://sport.interia.pl/x",
+                "https://youtu.be/abc", "https://bit.ly/x", "https://pl.wikipedia.org/wiki/X", "https://medium.com/",
+                "https://medium.com/some-publication", "https://www.facebook.com/FundacjaX", "mailto:a@b.pl",
+                "javascript:void(0)", "https://localhost/x", None, ""):
+        assert site(url) is None, url
+
+
+def test_web_account_url_never_takes_another_platforms_link():
+    with pytest.raises(ValueError, match="not a web account"):
+        platforms.account_url("web", "https://www.facebook.com/FundacjaX")
+    assert platforms.account_url("web", "https://example.org/x") == "https://example.org/"

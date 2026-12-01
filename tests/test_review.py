@@ -95,6 +95,7 @@ class FakeStore:
 GOOD = "https://facebook.com/good-fund"
 WEAK = "https://facebook.com/weak-fund"
 BROKEN = "https://facebook.com/broken-page"
+LINKED_SITE = "https://badania.example.edu/raport"  # a web lead: recorded, but web isn't discoverable yet
 
 
 def fake_reader(url, memory=None, platform="facebook"):
@@ -114,7 +115,8 @@ def review(tmp_path, store, **kw):
         m.remember_mentions("2026-11-25", [
             {"item_key": "https://facebook.com/acc-1/posts/7", "platform": "facebook", "relevance": 9,
              "account_url": "https://facebook.com/acc-1",
-             "mentioned_accounts": [{"name": "Good", "url": GOOD}, {"name": "Acc 2", "url": "https://facebook.com/acc-2"}]},
+             "mentioned_accounts": [{"name": "Good", "url": GOOD}, {"name": "Acc 2", "url": "https://facebook.com/acc-2"}],
+             "external_link": LINKED_SITE},
         ])
     defaults = {"store": store, "memory_path": memory_path, "reader": fake_reader, "triager": fake_triager,
                 "today": TODAY}
@@ -155,7 +157,9 @@ def test_review_proposes_removals_and_candidates(tmp_path, monkeypatch):
 def test_review_without_search_uses_mentions_only(tmp_path):
     stats = review(tmp_path, FakeStore([acc(1), acc(2)]))
     assert stats["search_queries"] == []
-    assert [c["url"] for c in stats["candidates"]] == [GOOD]
+    assert [c["url"] for c in stats["candidates"]] == [GOOD]  # not the linked site (web isn't discoverable yet)
+    with Memory(tmp_path / "memory.db") as m:
+        assert ("https://badania.example.edu/", "web") in [(r["account_url"], r["platform"]) for r in m.recent_mentions("2026-11-01")]
 
 
 def test_dry_run_and_switches(tmp_path):
