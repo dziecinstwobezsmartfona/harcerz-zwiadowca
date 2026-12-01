@@ -305,7 +305,7 @@ def test_progress_is_logged(db, tmp_path, caplog):
     assert "[1/2] reading Page A (facebook)" in lines and "[1/2] ok: 1 post(s), no model call" in lines
     assert "[2/2] blocked: login wall" in lines
     assert "dedupe: 1 post(s) read, 1 new (0 duplicate across accounts)" in lines
-    assert "triage: 1 of 1 item(s) relevant (>= 7)" in lines
+    assert "triage: 1 of 1 item(s) relevant (>= 8)" in lines
     assert any(line.startswith("publish: supabase (inserted)") for line in lines)
     assert "remember: 1 item(s) marked as seen, 0 lead(s) for discovery" in lines
 
