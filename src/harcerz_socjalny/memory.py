@@ -15,7 +15,8 @@ from typing import Any
 
 import yaml
 
-from .dedupe import account_key, account_url_from_link, content_hash, normalize_url
+from . import platforms
+from .dedupe import account_key, content_hash, normalize_url
 from .models import Post
 
 SCHEMA = """
@@ -109,11 +110,10 @@ class Memory:
         status: str = "active",
         source: str = "manual",
     ) -> tuple[int, bool]:
-        """Add an account if it's new. Returns (account id, True if it was added)."""
-        key = normalize_url(url)
-        if not key:
-            raise ValueError(f"invalid account URL: {url!r}")
+        """Add an account if it's new. Returns (account id, True if it was added).
+        The URL is stored by the platform's account rule; ValueError for a link that isn't an account."""
         platform = platform.strip().lower()
+        key = platforms.account_url(platform, url)
         row = self.db.execute("SELECT id FROM accounts WHERE platform=? AND url=?", (platform, key)).fetchone()
         if row:
             # keep the status (you may have paused it); refresh name/note if given
@@ -279,8 +279,9 @@ class Memory:
     # ------------------------------------------------------------------ mentions (for discovery)
 
     def remember_mentions(self, seen_on: str | date, items: list[dict[str, Any]]) -> int:
-        """Store the accounts that these (relevant) items shared from or mentioned. Only references with
-        a Facebook account link are kept, never the item's own account. Returns how many references it found."""
+        """Store the accounts that these (relevant) items shared from or mentioned. Only references whose link is
+        an account on a known platform are kept (with that platform), never the item's own account.
+        Returns how many references it found."""
         rows = []
         for it in items:
             refs = list(it.get("mentioned_accounts") or [])
@@ -288,9 +289,10 @@ class Memory:
                 refs.append(it["shared_from"])
             own = account_key(it.get("account_url"))
             for ref in refs:
-                url = account_url_from_link(ref.get("url"))
+                platform = platforms.for_link(ref.get("url"))
+                url = platform.account_url(ref.get("url")) if platform else None
                 if url and account_key(url) != own:
-                    rows.append((it["item_key"], url, ref.get("name"), it["platform"], it.get("relevance"), str(seen_on)))
+                    rows.append((it["item_key"], url, ref.get("name"), platform.name, it.get("relevance"), str(seen_on)))
         self.db.executemany(
             """
             INSERT INTO mentions (item_key, account_url, name, platform, relevance, seen_on) VALUES (?,?,?,?,?,?)

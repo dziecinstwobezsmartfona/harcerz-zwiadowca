@@ -23,9 +23,14 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
 ## Architecture (src/harcerz_socjalny)
 - `__init__.py` CLI. `config.py` all settings, read from `.env` (import it first).
 - Daily run, `pipeline.py` (linear LangGraph): select_accounts -> read_accounts -> dedupe -> triage -> digest -> publish -> remember.
-- Reading: `browser.py` (Playwright, persistent profile, per-post aria snapshots, stops at seen posts)
-  -> `snapshot_filter.py` (strip clutter) -> `extract.py` (SMALL_MODEL -> `models.Post`); `reader.py` ties them per account.
-- `dedupe.py` keys (normalized URL + text hash). `analyze.py` triage + digest (LARGE_MODEL).
+- Platforms: `platforms/` = registry (`get`, `names`, `for_link`, `account_url`) + one module per platform
+  (`facebook.py`): hosts, account-URL rule, post links, search filter, `BrowserSpec` (post-marking JS, "See more",
+  clutter, redirect unwrapping). Stdlib only (the API imports it via `accounts.py`). `Platform.reader` names a reader
+  kind in `reader.READERS`.
+- Reading: `reader.read_account` dispatches on the platform's reader kind. Kind "browser": `browser.py` (Playwright,
+  persistent profile, per-post aria snapshots, stops at seen posts) -> `snapshot_filter.py` (strip clutter)
+  -> `extract.py` (SMALL_MODEL -> `models.Post`).
+- `dedupe.py` keys (normalized URL + text hash; link hygiene for any URL, incl. Facebook's parameters). `analyze.py` triage + digest (LARGE_MODEL).
 - `publish.py` SupabasePublisher + local Outbox. `memory.py` local SQLite. `accounts.py` PostgresAccountStore
   (accounts, verdicts, proposal decisions; optional connection pool). `api_store.py` PostgresApiStore: the API's read queries.
 - Account review, `review.py`: rule-based clean-up + `discovery.py` (mentions + Serper search) -> proposals.
@@ -99,5 +104,7 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
   extraction call. Fix only if it becomes frequent.
 - `main()` always exits 0, so systemd never marks a failed run as failed.
 - Facebook UI changes can break the browser step (extraction then reports a blocked/empty page).
-- Other platforms: `platform` is already a field on accounts, posts and the reader; a new platform needs its own
-  snapshot logic in the browser step and URL normalization in `dedupe.py`.
+- Other platforms: add a module in `platforms/` and register it (tests/test_platforms.py runs a contract test on
+  every platform); a non-browser source also needs a reader kind in `reader.READERS`. Accounts are stored by the
+  platform's account rule (`platforms.account_url`). Roadmap (web, research, social): docs/plans/platforms-roadmap.md;
+  step 1 (adapter refactor, done): docs/plans/platform-adapters.md.

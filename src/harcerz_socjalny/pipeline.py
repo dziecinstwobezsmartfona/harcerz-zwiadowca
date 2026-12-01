@@ -20,7 +20,7 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from langsmith import get_current_run_tree, traceable
 
-from . import config
+from . import config, platforms
 from .accounts import PostgresAccountStore
 from .analyze import RECENT_STORY_DAYS, no_news_digest, triage_items, write_digest
 from .dedupe import drop_cross_duplicates
@@ -29,8 +29,6 @@ from .publish import Outbox, Publisher, SupabasePublisher, publish_with_fallback
 from .reader import ReadResult, read_account
 
 log = logging.getLogger(__name__)
-
-SUPPORTED_PLATFORMS = ["facebook"]
 
 Reader = Callable[..., ReadResult]
 Triager = Callable[[list[dict[str, Any]]], list[dict[str, Any]]]
@@ -74,7 +72,7 @@ def build_graph(
     min_relevance = config.HARCERZ_MIN_RELEVANCE if min_relevance is None else min_relevance
 
     def select_accounts(state: PipelineState) -> PipelineState:
-        return {"accounts": memory.accounts_due(limit=state["limit"], platforms=SUPPORTED_PLATFORMS)}
+        return {"accounts": memory.accounts_due(limit=state["limit"], platforms=list(platforms.names()))}
 
     def read_accounts(state: PipelineState) -> PipelineState:
         # One account at a time: the browser profile can only be open in one browser

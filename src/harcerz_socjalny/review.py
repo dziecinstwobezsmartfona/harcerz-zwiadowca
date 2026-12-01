@@ -17,7 +17,7 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from langsmith import traceable
 
-from . import config
+from . import config, platforms
 from .accounts import PostgresAccountStore
 from .analyze import load_focus, triage_items
 from .dedupe import account_key
@@ -119,6 +119,11 @@ class ReviewState(TypedDict, total=False):
     errors: list[str]
 
 
+def searchable_platforms() -> list[str]:
+    """Platforms whose accounts discovery looks for with web search (those with a search filter)."""
+    return [name for name in platforms.names() if platforms.get(name).search_filter]
+
+
 def build_review_graph(
     store,
     memory: Memory,
@@ -160,8 +165,10 @@ def build_review_graph(
             except Exception as e:  # without queries, the snowball leads still work
                 log.exception("writing search queries failed")
                 errors.append(f"search queries: {type(e).__name__}: {e}")
-            hits, search_errors = search_accounts(queries, search)
-            errors += search_errors
+            for platform in searchable_platforms():
+                found, search_errors = search_accounts(queries, search, platform)
+                hits += found
+                errors += search_errors
         candidates = rank_candidates(
             memory.recent_mentions(since),
             selected_keys(state["reviewed"]),

@@ -1,44 +1,21 @@
 """Shrink page snapshots before they reach the model: find post links, drop clutter, flatten the outline."""
 
 import re
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
-from .dedupe import account_key, account_url_from_link, normalize_url
-
-# What a post's own link looks like, per platform
-POST_LINK = {
-    "facebook": re.compile(
-        r"facebook\.com/(?:[^?#]*/)?(?:posts|videos|reel|permalink\.php|story\.php)\b"
-        r"|story_fbid=|facebook\.com/reel/|facebook\.com/watch/?\?v=|facebook\.com/photo/?\?fbid="
-    ),
-}
-
-SITE_HOSTS = {"facebook": ("facebook.com", "fb.com", "fb.watch")}
+from . import platforms
+from .dedupe import account_key, normalize_url
 
 MAX_POST_CHARS = 3000  # per post, after cleaning
 
 # Container roles that carry no content of their own: drop the line, keep what's inside
 CONTAINER_LINE = re.compile(r"^- (generic|group|list|listitem|region|separator|toolbar|none|presentation):?$")
 
-# Facebook interface text that isn't part of a post (Polish and English)
-NOISE_TEXT = re.compile(
-    r"^- text: \"?("
-    r"[·•|\s]*"
-    r"|\d[\d\s.,]*\s*(tys\.|mln|K|M)?"
-    r"|Wszystkie reakcje:?.*|All reactions:?.*"
-    r"|(Komentarze|Komentarz|Comments?|Udostępnienia|Shares?)\s*:?\s*\d*"
-    r"|Lubię to!?|Like|Odpowiedz|Reply|Udostępnij|Share|Najtrafniejsze|Most relevant"
-    r"|Napisz komentarz.*|Write a comment.*|Zobacz więcej komentarzy|View more comments"
-    r"|Obserwuj|Follow|Śledź"
-    r")\"?$",
-    re.IGNORECASE,
-)
-
 IMG_WITH_TEXT = re.compile(r"tekst|text", re.IGNORECASE)
 
 
 def is_post_link(url: str, platform: str = "facebook") -> bool:
-    pattern = POST_LINK.get(platform)
+    pattern = platforms.get(platform).post_link
     return bool(pattern and pattern.search(url) and "comment_id" not in url)
 
 
@@ -47,26 +24,15 @@ def find_permalink(hrefs: list[str], platform: str = "facebook") -> str | None:
     return next((h for h in hrefs if is_post_link(h, platform)), None)
 
 
-def _unwrap_redirect(url: str) -> str:
-    """Facebook wraps external links as l.facebook.com/l.php?u=<real link>."""
-    parts = urlsplit(url)
-    if parts.hostname and parts.hostname.startswith("l.") and parts.path.endswith("/l.php"):
-        real = parse_qs(parts.query).get("u")
-        if real:
-            return real[0]
-    return url
-
-
 def _clean_url(url: str, platform: str, own_account: str | None = None) -> str | None:
     """Keep post links (shortened), links to other accounts (for discovery) and external links;
     drop links to the account itself, hashtags, menus..."""
-    url = _unwrap_redirect(url.strip().strip('"'))
+    site = platforms.get(platform)
+    url = site.browser.unwrap_redirect(url.strip().strip('"'))
     if url.startswith("/"):
-        url = f"https://{SITE_HOSTS.get(platform, ('facebook.com',))[0]}{url}"
-    host = (urlsplit(url).hostname or "").lower()
-    internal = any(host == h or host.endswith("." + h) for h in SITE_HOSTS.get(platform, ()))
-    if internal and not is_post_link(url, platform):
-        account = account_url_from_link(url, from_posts=False) if platform == "facebook" else None
+        url = f"https://{site.hosts[0]}{url}"
+    if site.owns_host(urlsplit(url).hostname) and not is_post_link(url, platform):
+        account = site.account_url(url, from_posts=False)
         if not account or account_key(account) == account_key(own_account):
             return None
         return account
@@ -84,7 +50,9 @@ def clean_post_snapshot(
     links to the account itself (`own_account`) and to hashtags, empty containers.
     Shortens post links and links to other accounts, and unwraps external links.
     """
-    own_account = account_url_from_link(own_account) if own_account else None
+    site = platforms.get(platform)
+    noise_text = site.browser.noise_text
+    own_account = site.account_url(own_account) if own_account else None
     out: list[str] = []
     skip_deeper_than: int | None = None  # while set, lines indented deeper than this are skipped
     root_indent: int | None = None
@@ -121,7 +89,7 @@ def clean_post_snapshot(
             if url:
                 out.append(f"- /url: {url}")
             continue
-        if CONTAINER_LINE.match(line) or NOISE_TEXT.match(line):
+        if CONTAINER_LINE.match(line) or noise_text.match(line):
             continue
         out.append(line.removesuffix(":") if line.endswith(":") else line)
 

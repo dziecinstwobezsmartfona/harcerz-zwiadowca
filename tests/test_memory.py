@@ -69,7 +69,7 @@ def test_accounts_import_is_idempotent(mem, tmp_path):
 
 def test_paused_status_survives_reimport(mem, tmp_path):
     f = tmp_path / "accounts.yaml"
-    f.write_text("accounts:\n  - platform: facebook\n    url: https://facebook.com/a\n", encoding="utf-8")
+    f.write_text("accounts:\n  - platform: facebook\n    url: https://facebook.com/page-a\n", encoding="utf-8")
     mem.import_accounts(f)
     acc_id = mem.list_accounts()[0]["id"]
     mem.set_account_status(acc_id, "paused")
@@ -78,8 +78,8 @@ def test_paused_status_survives_reimport(mem, tmp_path):
 
 
 def test_accounts_due_puts_never_checked_first(mem):
-    a, _ = mem.add_account("facebook", "https://facebook.com/a")
-    b, _ = mem.add_account("facebook", "https://facebook.com/b")
+    a, _ = mem.add_account("facebook", "https://facebook.com/page-a")
+    b, _ = mem.add_account("facebook", "https://facebook.com/page-b")
     mem.mark_checked(a, ok=True)
     assert [acc["id"] for acc in mem.accounts_due()] == [b, a]
 
@@ -125,7 +125,7 @@ def test_sync_accounts_mirrors_supabase(mem):
 
 
 def test_sync_with_no_remote_accounts_changes_nothing(mem):
-    mem.add_account("facebook", "https://facebook.com/a")
+    mem.add_account("facebook", "https://facebook.com/page-a")
     assert mem.sync_accounts([]) == 0
     assert mem.list_accounts()[0]["status"] == "active"
 
@@ -146,3 +146,25 @@ def test_mentions_keep_account_links_only(mem):
     rows = mem.recent_mentions("2026-11-01")
     assert sorted(r["account_url"] for r in rows) == ["https://facebook.com/FundacjaB", "https://facebook.com/cfund"]
     assert mem.recent_mentions("2026-12-01") == []
+
+
+def test_add_account_stores_the_account_url(mem):
+    acc_id, added = mem.add_account("facebook", "https://www.facebook.com/FundacjaX/posts/pfbid1?ref=x")
+    assert added and mem.list_accounts()[0]["url"] == "https://facebook.com/FundacjaX"
+    assert mem.add_account("facebook", "https://facebook.com/FundacjaX/") == (acc_id, False)
+    with pytest.raises(ValueError, match="not a facebook account"):
+        mem.add_account("facebook", "https://www.facebook.com/groups/123")
+
+
+def test_mentions_are_stored_with_the_mentioned_accounts_platform(mem):
+    item = {
+        "item_key": "https://example.com/article", "platform": "web", "relevance": 9,
+        "account_url": "https://example.com",
+        "mentioned_accounts": [
+            {"name": "Fundacja B", "url": "https://www.facebook.com/FundacjaB"},
+            {"name": "Elsewhere", "url": "https://example.org/team"},  # no known platform
+        ],
+    }
+    assert mem.remember_mentions("2026-11-30", [item]) == 1
+    assert [(r["account_url"], r["platform"]) for r in mem.recent_mentions("2026-11-01")] == \
+        [("https://facebook.com/FundacjaB", "facebook")]

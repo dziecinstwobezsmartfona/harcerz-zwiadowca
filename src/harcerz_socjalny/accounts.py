@@ -10,11 +10,11 @@ from contextlib import contextmanager
 from datetime import date
 from typing import Any
 
-from .dedupe import normalize_url
+from . import platforms
 
 ACCOUNT_STATUSES = ("active", "paused", "candidate", "screened_out", "rejected", "removed")
 ACCOUNT_SOURCES = ("seed", "manual", "discovered")
-ACCOUNT_PLATFORMS = ("facebook",)  # platforms the reader supports; a new one needs browser and dedupe support first
+ACCOUNT_PLATFORMS = platforms.names()  # platforms the agent can read (platforms/)
 MANUAL_STATUSES = ("active", "paused", "removed")  # what a person may set directly (the rest comes from proposals)
 REVIEW_STATUSES = ("pending", "selected", "rejected")  # a reader's verdict on a digest item
 
@@ -93,13 +93,10 @@ class PostgresAccountStore:
         added_at: str | None = None,
     ) -> tuple[int, bool]:
         """Add an account if it's new; for an existing one only a missing name/note is filled in.
+        The URL is stored by the platform's account rule (facebook.com/X/posts/1 -> facebook.com/X).
         Returns (account id, True if it was added)."""
         platform = platform.strip().lower()
-        if platform not in ACCOUNT_PLATFORMS:
-            raise ValueError(f"unsupported platform {platform!r}, expected one of {ACCOUNT_PLATFORMS}")
-        key = normalize_url(url)
-        if not key:
-            raise ValueError(f"invalid account URL: {url!r}")
+        key = platforms.account_url(platform, url)  # ValueError: unknown platform, or not an account link
         with self._cursor() as cur:
             cur.execute(
                 """

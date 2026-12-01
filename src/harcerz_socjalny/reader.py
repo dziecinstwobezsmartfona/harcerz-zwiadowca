@@ -1,9 +1,15 @@
-"""Read one account: browser snapshot of unseen posts, then model extraction, traced as one unit in LangSmith"""
+"""Read one account with the reader its platform declares, traced as one unit in LangSmith.
 
+A reader kind is a function (url, memory, platform, model) -> ReadResult. Browser platforms use
+read_browser_account: a browser snapshot of unseen posts, then model extraction.
+"""
+
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from langsmith import get_current_run_tree, traceable
 
+from . import platforms
 from .browser import snapshot_account
 from .extract import extract_posts
 from .memory import Memory
@@ -16,8 +22,7 @@ class ReadResult:
     stats: dict
 
 
-@traceable(name="read_account")
-def read_account(url: str, memory: Memory | None = None, platform: str = "facebook", model=None) -> ReadResult:
+def read_browser_account(url: str, memory: Memory | None, platform: str, model=None) -> ReadResult:
     """Without `memory`, every visible post goes to the model; with it, already-seen posts are skipped."""
     snap = snapshot_account(url, platform=platform, is_seen=memory.is_seen_url if memory else None)
 
@@ -25,7 +30,22 @@ def read_account(url: str, memory: Memory | None = None, platform: str = "facebo
     page = extract_posts(snap, model=model) if model_called else AccountPage()  # nothing new: no model call
 
     stats = {**snap.stats, "model_called": model_called, "posts_extracted": len(page.posts), "blocked": page.blocked}
+    return ReadResult(page=page, stats=stats)
+
+
+# Reader kinds (Platform.reader) -> reader. tests/test_platforms.py checks every platform's kind is here.
+READERS: dict[str, Callable[..., ReadResult]] = {"browser": read_browser_account}
+
+
+@traceable(name="read_account")
+def read_account(url: str, memory: Memory | None = None, platform: str = "facebook", model=None) -> ReadResult:
+    """Read `url` with its platform's reader. ValueError for an unknown platform or reader kind."""
+    kind = platforms.get(platform).reader
+    reader = READERS.get(kind)
+    if reader is None:
+        raise ValueError(f"no reader for kind {kind!r} (platform {platform!r})")
+    result = reader(url, memory, platform, model=model)
     run = get_current_run_tree()
     if run is not None:
-        run.add_metadata({"account_url": url, "platform": platform, **stats})
-    return ReadResult(page=page, stats=stats)
+        run.add_metadata({"account_url": url, "platform": platform, "reader": kind, **result.stats})
+    return result

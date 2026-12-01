@@ -232,7 +232,9 @@ class Decision(BaseModel):
 
 class NewAccount(BaseModel):
     platform: Platform = "facebook"
-    url: str = Field(min_length=1, max_length=500, description="Normalized before saving (e.g. facebook.com/<name>)")
+    url: str = Field(
+        min_length=1, max_length=500, description="Stored as the account's own URL (facebook.com/<name>/posts/1 -> facebook.com/<name>)"
+    )
     name: str | None = Field(None, max_length=200)
     note: str | None = Field(None, max_length=2000)
 

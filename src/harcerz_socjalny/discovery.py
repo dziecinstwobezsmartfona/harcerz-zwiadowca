@@ -1,7 +1,7 @@
 """Discovery of new accounts, in three steps:
 
 1. leads: accounts that relevant posts shared or mentioned (remembered by the daily run, "snowball"),
-   plus web search (Serper, Google results limited to facebook.com) with queries the model writes from
+   plus web search (Serper, Google results limited to the platform's site) with queries the model writes from
    the foundation's focus. Facebook's own search and recommendations are not used: scraping them puts
    the agent's login at risk, and their results are personalized and noisy.
 2. ranking: known accounts are dropped; mentions in posts a reader selected count most.
@@ -19,16 +19,13 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langsmith import traceable
 from pydantic import BaseModel, Field
 
-from . import config
+from . import config, platforms
 from .analyze import excerpt
-from .dedupe import account_key, account_url_from_link, normalize_url
+from .dedupe import account_key, normalize_url
 
 log = logging.getLogger(__name__)
 
 Search = Callable[[str], list[dict[str, Any]]]  # query -> [{"title", "link", "snippet"}, ...]
-
-SITE_FILTER = {"facebook": "site:facebook.com"}
-FACEBOOK_TITLE_SUFFIXES = (" | Facebook", " - Facebook", " – Facebook", " · Facebook")
 
 # Ranking weights: a mention in a post a reader selected is the strongest sign
 SELECTED_MENTION_WEIGHT = 3
@@ -69,13 +66,13 @@ def parse_serper(data: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def clean_title(title: str | None) -> str | None:
-    """'Fundacja X | Facebook' -> 'Fundacja X'."""
+def clean_title(title: str | None, platform: str = "facebook") -> str | None:
+    """'Fundacja X | Facebook' -> 'Fundacja X'. A title that is only the platform's name gives None."""
     title = (title or "").strip()
-    for suffix in FACEBOOK_TITLE_SUFFIXES:
+    for suffix in platforms.get(platform).title_suffixes:
         title = title.removesuffix(suffix)
     title = title.strip()
-    if not title or title.lower() == "facebook":
+    if not title or title.lower() == platform:
         return None
     return title
 
@@ -86,18 +83,19 @@ def search_accounts(
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Run each query limited to the platform's site and keep results that point to an account
     (a post link gives its account). Returns (hits, errors)."""
+    site = platforms.get(platform)
     hits, errors = [], []
     for query in queries:
         try:
-            results = search(f"{query} {SITE_FILTER[platform]}")
+            results = search(f"{query} {site.search_filter}" if site.search_filter else query)
         except Exception as e:  # one failed query must not stop the review
             log.warning("search failed for %r: %s", query, e)
             errors.append(f"search {query!r}: {type(e).__name__}: {e}")
             continue
         for r in results:
-            url = account_url_from_link(r.get("link"))
+            url = site.account_url(r.get("link"))
             if url:
-                hits.append({"query": query, "platform": platform, "url": url, "name": clean_title(r.get("title"))})
+                hits.append({"query": query, "platform": platform, "url": url, "name": clean_title(r.get("title"), platform)})
     return hits, errors
 
 

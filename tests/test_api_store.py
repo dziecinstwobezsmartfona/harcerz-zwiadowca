@@ -47,6 +47,8 @@ def test_input_checks_run_before_any_sql():
     store = PostgresAccountStore(UNUSED_DB)
     with pytest.raises(ValueError, match="platform"):
         store.add_account("instagram", "https://instagram.com/x")
+    with pytest.raises(ValueError, match="not a facebook account"):
+        store.add_account("facebook", "https://www.facebook.com/groups/123")
     with pytest.raises(ValueError, match="by hand"):
         store.update_account(1, status="candidate")
     with pytest.raises(ValueError, match="review status"):

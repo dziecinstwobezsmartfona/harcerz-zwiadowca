@@ -55,36 +55,6 @@ def test_drop_cross_duplicates_by_key_and_hash():
     assert [it["item_key"] for it in drop_cross_duplicates(items)] == ["a", "c"]
 
 
-def test_account_url_from_account_links():
-    from harcerz_socjalny.dedupe import account_url_from_link as acc
-
-    assert acc("https://www.facebook.com/FundacjaICO/?ref=page") == "https://facebook.com/FundacjaICO"
-    assert acc("https://m.facebook.com/profile.php?id=61558575583568&sk=about") == \
-        "https://facebook.com/profile.php?id=61558575583568"
-    assert acc("https://www.facebook.com/people/Jan-Nowak/100012345/") == "https://facebook.com/profile.php?id=100012345"
-    assert acc("https://www.facebook.com/61558575583568") == "https://facebook.com/profile.php?id=61558575583568"
-
-
-def test_account_url_from_post_links():
-    from harcerz_socjalny.dedupe import account_url_from_link as acc
-
-    post = "https://www.facebook.com/jonathanhaidt/posts/pfbid02AbC?__cft__[0]=x"
-    assert acc(post) == "https://facebook.com/jonathanhaidt"
-    assert acc(post, from_posts=False) is None
-    assert acc("https://www.facebook.com/61558575583568/videos/pcb.1/2") == \
-        "https://facebook.com/profile.php?id=61558575583568"
-
-
-def test_not_account_links():
-    from harcerz_socjalny.dedupe import account_url_from_link as acc
-
-    for url in ("https://www.facebook.com/groups/123/", "https://www.facebook.com/hashtag/dzieci",
-                "https://www.facebook.com/photo/?fbid=1", "https://www.facebook.com/permalink.php?story_fbid=1&id=2",
-                "https://www.facebook.com/events/5", "https://www.facebook.com/", "https://example.com/page",
-                "https://www.facebook.com/profile.php", None, ""):
-        assert acc(url) is None, url
-
-
 def test_account_key_ignores_case():
     from harcerz_socjalny.dedupe import account_key
 

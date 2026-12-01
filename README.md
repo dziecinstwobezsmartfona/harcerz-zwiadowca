@@ -46,7 +46,7 @@ flowchart LR
     A["select_accounts<br/>sync accounts from Supabase"] --> B["read_accounts<br/>browser snapshot of unseen posts,<br/>small model extracts them"]
     B --> C["dedupe<br/>normalized URL + text hash"]
     C --> D["triage<br/>large model scores 0-10<br/>and assigns a category"]
-    D --> E["digest<br/>large model writes the<br/>Polish digest from posts >= 8"]
+    D --> E["digest<br/>large model writes the<br/>Polish digest from posts >= min_relevance"]
     E --> F["publish<br/>Supabase, or the outbox<br/>if it is unreachable"]
     F --> G["remember<br/>mark posts as seen,<br/>save stories and mentions"]
 ```
@@ -95,10 +95,11 @@ Serper, systemd timers, pytest, ruff, GitHub Actions.
 ```
 src/harcerz_socjalny/
   pipeline.py         daily run (LangGraph graph)
-  browser.py          Playwright: open an account, snapshot unseen posts
+  platforms/          one module per platform (hosts, account URLs, post links, browser settings) + registry
+  browser.py          Playwright: open an account, snapshot unseen posts (the site's settings come from platforms/)
   snapshot_filter.py  shrink snapshots before they reach a model
   extract.py          small model: snapshots -> structured posts
-  reader.py           browser + extraction for one account
+  reader.py           reads one account with its platform's reader (browser + extraction for Facebook)
   dedupe.py           stable keys for posts
   analyze.py          large model: triage and the Polish digest
   publish.py          Supabase publisher + local outbox
@@ -180,7 +181,8 @@ every push.
 
 ## Limitations
 
-- Facebook only so far; the reader is built so other platforms can be added.
+- Facebook only so far. A new platform is a module in `src/harcerz_socjalny/platforms/` plus, if it isn't read in
+  the browser, a reader in `reader.py` (plan: [docs/plans/platforms-roadmap.md](docs/plans/platforms-roadmap.md)).
 - It reads Facebook's page through the accessibility tree, so a big change to Facebook's interface can break the
   browser step (the extraction step reports a blocked or empty page rather than inventing posts).
 - Facebook sometimes shows the same post under a different link; the text hash catches it, at the cost of one

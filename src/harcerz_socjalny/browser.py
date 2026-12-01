@@ -16,35 +16,13 @@ from pathlib import Path
 from langsmith import traceable
 from playwright.sync_api import Locator, Page, Playwright, sync_playwright
 
-from . import config
+from . import config, platforms
+from .platforms import BrowserSpec
 from .snapshot_filter import clean_post_snapshot, find_permalink
-
-# "See more" buttons that cut long posts short (English and Polish interface)
-SEE_MORE = re.compile(r"^\s*(See more|Zobacz więcej|Wyświetl więcej)\s*$", re.IGNORECASE)
 
 # Stop scrolling once this many already-seen posts are visible. 2, not 1, because a pinned post
 # at the top is usually old and already seen, while newer posts can still be below it.
 SEEN_POSTS_TO_STOP = 2
-
-# Marks each top-level post block with data-harcerz-post="<n>" and returns its own links
-# (links inside comments, which are articles nested in the post, are left out).
-MARK_POSTS_JS = """
-(root) => {
-  root.querySelectorAll('[data-harcerz-post]').forEach(e => e.removeAttribute('data-harcerz-post'));
-  let blocks = [...root.querySelectorAll('[role="article"]')]
-      .filter(a => !a.parentElement || !a.parentElement.closest('[role="article"]'));
-  if (blocks.length === 0) {
-    const feed = root.querySelector('[role="feed"]');
-    blocks = feed ? [...feed.children] : [];
-  }
-  return blocks.map((el, i) => {
-    el.setAttribute('data-harcerz-post', String(i));
-    const isArticle = el.matches('[role="article"]');
-    const own = a => { const art = a.closest('[role="article"]'); return isArticle ? art === el : !art; };
-    return { idx: i, hrefs: [...el.querySelectorAll('a[href]')].filter(own).map(a => a.href) };
-  });
-}
-"""
 
 
 @dataclass
@@ -66,9 +44,9 @@ def _pause(page: Page, low: float = 2.0, high: float = 5.0) -> None:
     page.wait_for_timeout(random.uniform(low, high) * 1000)
 
 
-def _expand_see_more(scope: Locator, page: Page, max_clicks: int = 5) -> None:
+def _expand_see_more(scope: Locator, page: Page, spec: BrowserSpec, max_clicks: int = 5) -> None:
     """Click 'See more' buttons inside one post so its text is complete."""
-    buttons = scope.get_by_role("button", name=SEE_MORE)
+    buttons = scope.get_by_role("button", name=spec.see_more)
     for _ in range(max_clicks):
         if buttons.count() == 0:
             break
@@ -85,7 +63,7 @@ def _root(page: Page) -> Locator:
 
 
 def _mark_posts(page: Page, platform: str) -> list[dict]:
-    blocks = _root(page).evaluate(MARK_POSTS_JS)
+    blocks = _root(page).evaluate(platforms.get(platform).browser.mark_posts_js)
     for b in blocks:
         b["permalink"] = find_permalink(b["hrefs"], platform)
     return blocks
@@ -110,7 +88,7 @@ def _summary(snap: AccountSnapshot) -> dict:
     return {**snap.stats, "preview": preview}
 
 
-# Headless Chromium says "HeadlessChrome/<version>" in its user-agent, an easy bot signal for Facebook.
+# Headless Chromium says "HeadlessChrome/<version>" in its user-agent, an easy bot signal for sites like Facebook.
 # Filled once per process by _user_agent(), so the version always matches the installed browser.
 _headless_user_agent: str | None = None
 
@@ -145,6 +123,9 @@ def snapshot_account(
     max_scrolls: int = 4,
 ) -> AccountSnapshot:
     """Open `url`, scroll until already-seen posts appear, and return cleaned snapshots of the unseen posts."""
+    spec = platforms.get(platform).browser
+    if spec is None:
+        raise ValueError(f"platform {platform!r} has no browser settings")
     is_seen = is_seen or (lambda _url: False)
     snap = AccountSnapshot(url=url)
 
@@ -186,7 +167,7 @@ def snapshot_account(
                     skipped_seen += 1
                     continue
                 post = page.locator(f'[data-harcerz-post="{b["idx"]}"]')
-                _expand_see_more(post, page)
+                _expand_see_more(post, page, spec)
                 raw = post.aria_snapshot(timeout=10_000)
                 raw_chars += len(raw)
                 cleaned = clean_post_snapshot(raw, platform, own_account=url)
