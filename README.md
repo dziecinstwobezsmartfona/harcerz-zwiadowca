@@ -65,7 +65,7 @@ flowchart LR
         R1["account checks and readers' verdicts<br/>over the last 28 days"] --> R2["failing / inactive /<br/>no relevant posts / not selected"]
     end
     subgraph discovery["Discovery"]
-        D1["accounts mentioned in relevant posts<br/>+ web search, queries by the large model"] --> D2["rank, read the top N<br/>in the browser, triage"]
+        D1["accounts and sites mentioned or linked in relevant posts<br/>+ web search per platform, queries by the large model"] --> D2["rank per platform; websites: small model<br/>checks the kind of site; read, triage"]
     end
     R2 --> P[("'remove' proposals")]
     D2 --> Q[("'add' proposals<br/>for relevant candidates")]
@@ -78,8 +78,11 @@ flowchart LR
   ([snapshot_filter.py](src/harcerz_socjalny/snapshot_filter.py)), and only unseen posts reach the small model.
 - **Websites cost no model call.** A site is read through its RSS/Atom feed ([feeds.py](src/harcerz_socjalny/feeds.py)):
   the feed's full text when it has it, otherwise the article's main text (trafilatura, only where robots.txt allows),
-  capped at 1500 characters. Links shared in relevant posts are remembered as leads for discovering new sites
-  (national news portals and social networks excluded).
+  capped at 1500 characters. A site without a feed is read from its listing page: the small model picks the article
+  links (by number, so it can't invent any). Links shared in relevant posts are leads for discovering new sites
+  (national news portals and social networks excluded); before a site is proposed, the small model checks what kind
+  of site it is (blogs, newsletters, organisations, research, public institutions and specialised media pass;
+  general news, aggregators and shops don't).
 - **Research through APIs, not journal websites.** An account is a saved search: a PubMed or OpenAlex search URL
   (a journal is an OpenAlex ISSN filter) ([research.py](src/harcerz_socjalny/research.py)). Each paper becomes one
   post keyed by its DOI, so the same paper found twice, or shared on Facebook, is processed once. The journal is shown
@@ -162,7 +165,8 @@ uv run python scripts/try_research.py "https://pubmed.ncbi.nlm.nih.gov/?term=sma
 
 Websites have three settings in `.env` (see [.env.example](.env.example)): `HARCERZ_WEB_MAX_ARTICLES` (10 new
 articles per site per run), `HARCERZ_WEB_MAX_AGE_DAYS` (14: older feed entries are skipped) and
-`HARCERZ_WEB_MAX_CHARS` (1500 characters of article text per post). Research searches have
+`HARCERZ_WEB_MAX_CHARS` (1500 characters of article text per post), plus `HARCERZ_WEB_LISTING_FALLBACK` (true: read
+sites without a feed from their listing page) and `HARCERZ_DISCOVERY_MAX_WEB_CANDIDATES` (10 sites checked per review). Research searches have
 `HARCERZ_RESEARCH_MAX_ITEMS` (20 papers per search per run), `HARCERZ_RESEARCH_MAX_AGE_DAYS` (30) and
 `HARCERZ_RESEARCH_MAX_CHARS` (1500). OpenAlex searches need a free `OPENALEX_API_KEY`; `NCBI_API_KEY` is optional.
 
@@ -205,10 +209,10 @@ every push.
 
 ## Limitations
 
-- Facebook, websites with an RSS/Atom feed, and PubMed / OpenAlex searches so far (abstracts only; a preprint and
-  its later published version count as two papers). A site without a feed is reported as a failed check. A new
+- Facebook, websites (RSS/Atom feed, or their listing page), and PubMed / OpenAlex searches so far (abstracts only; a preprint and
+  its later published version count as two papers). A site whose listing page needs JavaScript (no links in the HTML) is reported as a failed check. A new
   platform is a module in `src/harcerz_socjalny/platforms/` plus, if it isn't read in the browser, a reader in
-  `reader.py`. Sites and research searches are not yet proposed by discovery: linked sites are only recorded as leads.
+  `reader.py`. Research searches are not proposed by discovery.
 - It reads Facebook's page through the accessibility tree, so a big change to Facebook's interface can break the
   browser step (the extraction step reports a blocked or empty page rather than inventing posts).
 - Facebook sometimes shows the same post under a different link; the text hash catches it, at the cost of one

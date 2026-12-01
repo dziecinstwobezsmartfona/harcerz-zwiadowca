@@ -15,9 +15,14 @@ class ReviewSettings:
     min_checks: int = field(default_factory=lambda: config.HARCERZ_REVIEW_MIN_CHECKS)  # successful checks
     min_reviewed: int = 3  # reader verdicts needed before "never selected" counts
     max_failures: int = 5  # failed checks in a row that make an account "failing"
-    max_candidates: int = field(default_factory=lambda: config.HARCERZ_DISCOVERY_MAX_CANDIDATES)
+    max_candidates: int = field(default_factory=lambda: config.HARCERZ_DISCOVERY_MAX_CANDIDATES)  # browser visits
+    max_web_candidates: int = field(default_factory=lambda: config.HARCERZ_DISCOVERY_MAX_WEB_CANDIDATES)
     min_relevance: int = field(default_factory=lambda: config.HARCERZ_MIN_RELEVANCE)
     recheck_days: int = 90  # a screened-out account can be checked again after this many days
+
+    def budget(self, platform: str) -> int:
+        """Candidates checked per review for a platform: websites need no browser, so they have their own budget."""
+        return self.max_web_candidates if platform == "web" else self.max_candidates
 
 
 def account_performance(

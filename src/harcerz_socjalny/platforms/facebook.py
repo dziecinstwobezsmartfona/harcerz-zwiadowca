@@ -111,6 +111,8 @@ FACEBOOK = Platform(
     example="https://facebook.com/FundacjaICO",
     account_url=account_url_from_link,
     post_link=POST_LINK,
+    search_targets="Facebook pages of organizations, researchers, experts, journalists, schools, parent initiatives "
+    "and public institutions",
     search_filter="site:facebook.com",
     title_suffixes=(" | Facebook", " - Facebook", " – Facebook", " · Facebook"),
     browser=BrowserSpec(mark_posts_js=MARK_POSTS_JS, see_more=SEE_MORE, noise_text=NOISE_TEXT, unwrap_redirect=unwrap_redirect),

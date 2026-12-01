@@ -31,7 +31,10 @@ class Platform:
     # account's content (posts, videos) give None.
     account_url: Callable[..., str | None]
     post_link: re.Pattern | None = None  # what a post's own permalink looks like
-    search_filter: str | None = None  # added to web-search queries in discovery; None: not searched
+    # discovery's web search: what to look for (put into the query-writing prompt; None: not searched) and the
+    # filter added to each query (None: no filter, hits go through account_url)
+    search_targets: str | None = None
+    search_filter: str | None = None
     title_suffixes: tuple[str, ...] = ()  # stripped from search result titles ("Fundacja X | Facebook")
     browser: BrowserSpec | None = None  # required when reader == "browser"
     catch_all: bool = False  # owns every link no other platform owns (websites); hosts stays empty

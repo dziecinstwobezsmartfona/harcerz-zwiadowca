@@ -310,5 +310,8 @@ def test_read_summary_covers_every_reader():
     assert read_summary({"posts_extracted": 1, "feed_url": "https://example.org/feed", "feed_discovered": False,
                          "articles_fetched": 1}) == \
         "1 post(s), feed https://example.org/feed (cached), 1 article(s) fetched, no model call"
+    assert read_summary({"posts_extracted": 1, "method": "listing", "listing_url": "https://example.org/news",
+                         "articles_found": 4, "articles_fetched": 1, "model_called": True}) == \
+        "1 post(s), no feed: listing page https://example.org/news, 4 article link(s), 1 article(s) fetched, model called"
     assert read_summary({"posts_extracted": 2, "source": "pubmed", "results": 5, "preprints": 1}) == \
         "2 post(s), pubmed: 5 result(s), 1 preprint(s), no model call"

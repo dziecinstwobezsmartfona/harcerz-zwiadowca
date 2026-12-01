@@ -31,19 +31,23 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
   `host/@name` on medium/substack; `NOT_SITES` = never followed: national news portals, social networks, shorteners...)
   and `research.py` (a saved search: `pubmed.ncbi.nlm.nih.gov/?term=` or `openalex.org/works?filter=&search=`).
   Stdlib only (the API imports it via `accounts.py`). `Platform.reader` names a reader kind in `reader.READERS`;
-  `discoverable=False` (web) = mentions are recorded as leads but discovery doesn't propose them.
+  `search_targets` = what discovery's web search looks for (Facebook with `site:`, web without a filter);
+  `discoverable=False` (research) = mentions are recorded as leads but discovery doesn't propose them.
 - Reading: `reader.read_account` dispatches on the platform's reader kind. Kind "browser": `browser.py` (Playwright,
   persistent profile, per-post aria snapshots, stops at seen posts) -> `snapshot_filter.py` (strip clutter)
   -> `extract.py` (SMALL_MODEL -> `models.Post`). Kind "feed": `feeds.py` (RSS/Atom discovery, cached in the local
   `feeds` table; full text from the feed, else the article via trafilatura if robots.txt allows, else the summary;
-  title + text capped at HARCERZ_WEB_MAX_CHARS; no feed = blocked page; no model). Kind "research": `research.py`
+  title + text capped at HARCERZ_WEB_MAX_CHARS; no model). No feed: `read_listing` (the page's links, numbered; other sites' too, e.g. press items, ->
+  SMALL_MODEL `ListingPage`; one hop to the news section; cached in the local `listings` table; nothing found = blocked). Kind "research": `research.py`
   (PubMed esearch+efetch, OpenAlex /works with OPENALEX_API_KEY) -> `models.ResearchPost` (url = lowercase DOI URL,
   author = journal, which `filter_unseen` uses instead of the account name; text = title, meta line, abstract with
   conclusions/results first, capped at HARCERZ_RESEARCH_MAX_CHARS; no model).
 - `dedupe.py` keys (normalized URL + text hash; link hygiene for any URL, incl. Facebook's parameters). `analyze.py` triage + digest (LARGE_MODEL).
 - `publish.py` SupabasePublisher + local Outbox. `memory.py` local SQLite. `accounts.py` PostgresAccountStore
   (accounts, verdicts, proposal decisions; optional connection pool). `api_store.py` PostgresApiStore: the API's read queries.
-- Account review, `review.py`: rule-based clean-up + `discovery.py` (mentions + Serper search) -> proposals.
+- Account review, `review.py`: rule-based clean-up + `discovery.py` (mentions + Serper search per searchable platform,
+  ranked per platform with its own budget; web candidates get a SMALL_MODEL `SiteProfile` first, and only the
+  `ACCEPTED_SITE_KINDS` are triaged) -> proposals.
   The clean-up rules and per-account stats live in `stats.py` (no agent imports, shared with the upcoming API).
 - `models.py` Pydantic schemas for all structured output.
 - HTTP API (deployed on Railway, separate from the agent): `api.py` FastAPI app (bearer tokens per client, ro/rw)
@@ -120,4 +124,5 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
   every platform); a non-browser source also needs a reader kind in `reader.READERS`. Accounts are stored by the
   platform's account rule (`platforms.account_url`) in `normalize_url`'s form (a site's root keeps its `/`, or sync
   would change it). Roadmap (web, research, social): docs/plans/platforms-roadmap.md; steps 1 (adapters), 2 (web feeds)
-  and 3 (research) are done: docs/plans/platform-adapters.md, web-feeds.md, research.md. Next: step 4 (web discovery).
+  3 (research) and 4 (web discovery) are done: docs/plans/platform-adapters.md, web-feeds.md, research.md,
+  web-discovery.md. Left: step 5 (X, Instagram, LinkedIn), only if needed.

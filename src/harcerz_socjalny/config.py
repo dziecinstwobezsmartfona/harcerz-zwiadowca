@@ -33,6 +33,8 @@ HARCERZ_MIN_RELEVANCE = int(os.getenv("HARCERZ_MIN_RELEVANCE", "7"))  # posts be
 HARCERZ_WEB_MAX_ARTICLES = int(os.getenv("HARCERZ_WEB_MAX_ARTICLES", "10"))  # new articles per site per run, newest first
 HARCERZ_WEB_MAX_AGE_DAYS = int(os.getenv("HARCERZ_WEB_MAX_AGE_DAYS", "14"))  # older feed entries are skipped
 HARCERZ_WEB_MAX_CHARS = int(os.getenv("HARCERZ_WEB_MAX_CHARS", "1500"))  # article text kept per post
+# sites without a feed: read their listing page, SMALL_MODEL picks the article links (one call per site per run)
+HARCERZ_WEB_LISTING_FALLBACK = os.getenv("HARCERZ_WEB_LISTING_FALLBACK", "true").strip().lower() in ("1", "true", "yes")
 
 # Research (platform "research", research.py): saved searches on PubMed and OpenAlex, no browser and no model
 HARCERZ_RESEARCH_MAX_ITEMS = int(os.getenv("HARCERZ_RESEARCH_MAX_ITEMS", "20"))  # papers per search per run, newest first
@@ -45,6 +47,7 @@ OPENALEX_API_KEY = os.getenv("OPENALEX_API_KEY") or None  # required for OpenAle
 HARCERZ_REVIEW_WINDOW_DAYS = int(os.getenv("HARCERZ_REVIEW_WINDOW_DAYS", "28"))  # how far back the review looks
 HARCERZ_REVIEW_MIN_CHECKS = int(os.getenv("HARCERZ_REVIEW_MIN_CHECKS", "7"))  # checks needed before judging an account
 HARCERZ_DISCOVERY_MAX_CANDIDATES = int(os.getenv("HARCERZ_DISCOVERY_MAX_CANDIDATES", "10"))  # browser visits per review
+HARCERZ_DISCOVERY_MAX_WEB_CANDIDATES = int(os.getenv("HARCERZ_DISCOVERY_MAX_WEB_CANDIDATES", "10"))  # no browser: cheap
 SERPER_API_KEY = os.getenv("SERPER_API_KEY") or None  # web search for discovery (serper.dev); without it: snowball only
 
 # HTTP API (api.py), deployed separately

@@ -213,6 +213,8 @@ def read_summary(stats: dict[str, Any]) -> str:
         parts.append(f"{stats['posts_on_page']} on page, {stats.get('scrolls', 0)} scroll(s)")
     if stats.get("feed_url"):
         parts.append(f"feed {stats['feed_url']}{'' if stats.get('feed_discovered') else ' (cached)'}")
+    if stats.get("method") == "listing":
+        parts.append(f"no feed: listing page {stats.get('listing_url')}, {stats.get('articles_found', 0)} article link(s)")
     if stats.get("articles_fetched"):
         parts.append(f"{stats['articles_fetched']} article(s) fetched")
     if stats.get("source"):

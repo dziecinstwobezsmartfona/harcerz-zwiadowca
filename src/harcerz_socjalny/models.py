@@ -57,6 +57,48 @@ class ReadResult:
     stats: dict
 
 
+# ---------------------------------------------------------------- websites without a feed (feeds.read_listing)
+
+
+class ListingArticle(BaseModel):
+    index: int = Field(description="The number N of the article's link, from its 'N.' line")
+    title: str = Field(description="The article's title (the link text, without dates or 'read more')")
+    date: str | None = Field(None, description="Publication date as ISO 8601 if the link text shows one, else null")
+
+
+class ListingPage(BaseModel):
+    articles: list[ListingArticle] = Field(default_factory=list, description="Links to single articles, newest first")
+    news_page: int | None = Field(
+        None, description="Number of the link to the site's news/blog/articles section, only if this page shows "
+        "fewer than 3 articles; else null"
+    )
+
+
+# ---------------------------------------------------------------- discovery: what kind of website a candidate is
+
+SiteKind = Literal[
+    "blog", "newsletter", "organisation", "research", "public_institution", "specialised_media",
+    "general_news", "aggregator", "shop", "other",
+]
+# Kinds discovery may propose (decision of 2026-12-01); the rest is screened out without triage
+ACCEPTED_SITE_KINDS = ("blog", "newsletter", "organisation", "research", "public_institution", "specialised_media")
+
+
+class SiteProfile(BaseModel):
+    name: str | None = Field(None, description="The site's or publication's name, as the site gives it")
+    kind: SiteKind = Field(
+        description="blog (a person's or small team's blog), newsletter (e.g. Substack), organisation (an NGO, "
+        "foundation, association, movement or company site), research (a university, institute or research centre), "
+        "public_institution (a ministry, office, school authority), specialised_media (a magazine or portal focused on "
+        "one field, e.g. education, parenting, technology), general_news (a news outlet covering everything), "
+        "aggregator (collects others' content), shop (sells products), other"
+    )
+    language: str = Field(description="Main language as an ISO 639-1 code, e.g. pl or en")
+    topics: str = Field(description="What it mainly publishes about, a few words in English")
+    regular: bool = Field(description="True if the recent articles suggest it publishes regularly")
+    reason: str = Field(description="One short sentence in English explaining the kind")
+
+
 # ---------------------------------------------------------------- triage
 
 Category = Literal["research", "policy_law", "schools", "parents", "campaigns", "tech_industry", "other"]

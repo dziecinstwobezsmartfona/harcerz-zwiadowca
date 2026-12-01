@@ -71,6 +71,12 @@ CREATE TABLE IF NOT EXISTS feeds (
     found_at        TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS listings (
+    account_url     TEXT PRIMARY KEY,                -- a web account without a feed
+    listing_url     TEXT NOT NULL,                   -- the page whose links gave its articles (feeds.read_listing)
+    found_at        TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS runs (
     id              INTEGER PRIMARY KEY,
     started_at      TEXT NOT NULL,
@@ -333,6 +339,22 @@ class Memory:
 
     def forget_feed(self, account_url: str) -> None:
         self.db.execute("DELETE FROM feeds WHERE account_url=?", (account_url,))
+        self.db.commit()
+
+    def listing_url(self, account_url: str) -> str | None:
+        row = self.db.execute("SELECT listing_url FROM listings WHERE account_url=?", (account_url,)).fetchone()
+        return row["listing_url"] if row else None
+
+    def remember_listing(self, account_url: str, listing_url: str) -> None:
+        self.db.execute(
+            "INSERT INTO listings (account_url, listing_url, found_at) VALUES (?,?,?) "
+            "ON CONFLICT (account_url) DO UPDATE SET listing_url=excluded.listing_url, found_at=excluded.found_at",
+            (account_url, listing_url, now_iso()),
+        )
+        self.db.commit()
+
+    def forget_listing(self, account_url: str) -> None:
+        self.db.execute("DELETE FROM listings WHERE account_url=?", (account_url,))
         self.db.commit()
 
     # ------------------------------------------------------------------ stories

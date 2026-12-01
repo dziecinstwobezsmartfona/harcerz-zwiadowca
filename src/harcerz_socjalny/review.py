@@ -24,6 +24,8 @@ from .dedupe import account_key
 from .discovery import (
     Search,
     SerperSearch,
+    SiteChecker,
+    SmallModelSiteChecker,
     check_candidate,
     rank_candidates,
     search_accounts,
@@ -36,7 +38,7 @@ from .stats import ReviewSettings, account_performance, removal_reason
 
 log = logging.getLogger(__name__)
 
-QueryWriter = Callable[[list[str], list[str]], list[str]]  # (known account names, recent story titles) -> queries
+QueryWriter = Callable[[list[str], list[str], str], list[str]]  # (known names, recent story titles, platform) -> queries
 
 
 # ---------------------------------------------------------------- clean-up rules
@@ -120,8 +122,12 @@ class ReviewState(TypedDict, total=False):
 
 
 def searchable_platforms() -> list[str]:
-    """Platforms whose accounts discovery looks for with web search (those with a search filter)."""
-    return [name for name in platforms.names() if platforms.get(name).search_filter]
+    """Platforms whose accounts discovery looks for with web search (those that say what to look for)."""
+    return [name for name in platforms.names() if platforms.get(name).search_targets]
+
+
+def discoverable_platforms() -> list[str]:
+    return [name for name in platforms.names() if platforms.get(name).discoverable]
 
 
 def build_review_graph(
@@ -132,6 +138,7 @@ def build_review_graph(
     triager=triage_items,
     search: Search | None = None,
     query_writer: QueryWriter | None = None,
+    site_checker: SiteChecker | None = None,
     settings: ReviewSettings | None = None,
 ):
     s = settings or ReviewSettings()
@@ -161,28 +168,33 @@ def build_review_graph(
         queries: list[str] = []
         hits: list[dict[str, Any]] = []
         if search is not None and query_writer is not None:
-            names = [a["name"] or a["url"] for a in state["accounts"] if a["status"] in ("active", "paused")]
             titles = [st["title"] for st in memory.recent_stories(days=s.window_days, before=today + timedelta(days=1))]
-            try:
-                queries = query_writer(names, titles)
-                log.info("discovery: %d search quer(ies): %s", len(queries), "; ".join(queries))
-            except Exception as e:  # without queries, the snowball leads still work
-                log.exception("writing search queries failed")
-                errors.append(f"search queries: {type(e).__name__}: {e}")
             for platform in searchable_platforms():
-                found, search_errors = search_accounts(queries, search, platform)
+                names = [a["name"] or a["url"] for a in state["accounts"]
+                         if a["platform"] == platform and a["status"] in ("active", "paused")]
+                try:
+                    platform_queries = query_writer(names, titles, platform)
+                    log.info("discovery (%s): %d search quer(ies): %s", platform, len(platform_queries),
+                             "; ".join(platform_queries))
+                except Exception as e:  # without queries, the snowball leads still work
+                    log.exception("writing %s search queries failed", platform)
+                    errors.append(f"{platform} search queries: {type(e).__name__}: {e}")
+                    continue
+                queries += [f"{platform}: {q}" for q in platform_queries]
+                found, search_errors = search_accounts(platform_queries, search, platform)
                 hits += found
                 errors += search_errors
-        # leads to platforms that aren't discoverable yet (web, until the site check) are only recorded
-        discoverable = {name for name in platforms.names() if platforms.get(name).discoverable}
-        candidates = rank_candidates(
-            [m for m in memory.recent_mentions(since) if m["platform"] in discoverable],
-            selected_keys(state["reviewed"]),
-            hits,
-            known_accounts(state["accounts"], s, today),
-            s.max_candidates,
-        )
-        log.info("discovery: %d search hit(s), %d candidate(s) to check", len(hits), len(candidates))
+        # per platform, each with its own budget (a browser visit costs more than reading a feed);
+        # leads to platforms that aren't discoverable (research) are only recorded
+        mentions = memory.recent_mentions(since)
+        selected = selected_keys(state["reviewed"])
+        known = known_accounts(state["accounts"], s, today)
+        candidates = []
+        for platform in discoverable_platforms():
+            ranked = rank_candidates([m for m in mentions if m["platform"] == platform], selected,
+                                     [h for h in hits if h["platform"] == platform], known, s.budget(platform))
+            log.info("discovery (%s): %d candidate(s) to check", platform, len(ranked))
+            candidates += ranked
         return {"candidates": candidates, "queries": queries, "errors": state.get("errors", []) + errors}
 
     def check_candidates(state: ReviewState) -> ReviewState:
@@ -192,13 +204,16 @@ def build_review_graph(
         for n, c in enumerate(state["candidates"], 1):
             log.info("[%d/%d] checking %s (score %s)", n, total, c["name"] or c["url"], c.get("score"))
             try:
-                check = check_candidate(c, reader=reader, triager=triager, min_relevance=s.min_relevance)
+                check = check_candidate(c, reader=reader, triager=triager, min_relevance=s.min_relevance,
+                                        site_checker=site_checker if c["platform"] == "web" else None)
+                c = {**c, "name": c["name"] or (check.get("site") or {}).get("name")}  # web leads come without a name
             except Exception as e:  # one broken page must not stop the review
                 log.exception("checking %s failed", c["url"])
                 errors.append(f"{c['url']}: {type(e).__name__}: {e}")
                 check = {"verdict": "unreachable", "reason": f"{type(e).__name__}: {e}"}
-            log.info("[%d/%d] %s: %s/%s relevant post(s)", n, total, check["verdict"], check.get("relevant_posts", 0),
-                     check.get("posts", 0))
+            site = check.get("site")
+            log.info("[%d/%d] %s: %s/%s relevant post(s)%s", n, total, check["verdict"], check.get("relevant_posts", 0),
+                     check.get("posts", 0), f"; site: {site['kind']}, {site['language']}, {site['topics']}" if site else "")
             checked.append({**c, "check": check})
         return {"checked": checked, "errors": state.get("errors", []) + errors}
 
@@ -250,8 +265,10 @@ def review_stats(state: ReviewState) -> dict[str, Any]:
         "removals": [{k: r[k] for k in ("account_id", "url", "name", "reason")} for r in state.get("removals", [])],
         "search_queries": state.get("queries", []),
         "candidates": [
-            {"url": c["url"], "name": c["name"], "score": c["score"], "verdict": c["check"]["verdict"],
-             "posts": c["check"].get("posts"), "relevant_posts": c["check"].get("relevant_posts")}
+            {"platform": c["platform"], "url": c["url"], "name": c["name"], "score": c["score"],
+             "verdict": c["check"]["verdict"], "posts": c["check"].get("posts"),
+             "relevant_posts": c["check"].get("relevant_posts"),
+             **({"site": c["check"]["site"]["kind"]} if c["check"].get("site") else {})}
             for c in state.get("checked", [])
         ],
         "saved": state.get("saved", {}),
@@ -259,8 +276,8 @@ def review_stats(state: ReviewState) -> dict[str, Any]:
     }
 
 
-def default_query_writer(names: list[str], titles: list[str]) -> list[str]:
-    return write_search_queries(names, titles, focus=load_focus())
+def default_query_writer(names: list[str], titles: list[str], platform: str) -> list[str]:
+    return write_search_queries(names, titles, focus=load_focus(), platform=platform)
 
 
 @traceable(name="account_review")
@@ -276,6 +293,7 @@ def run_review(
     triager=triage_items,
     search: Search | None = None,
     query_writer: QueryWriter | None = None,
+    site_checker: SiteChecker | None = None,
     today: date | None = None,
 ) -> dict[str, Any]:
     """Run the account review once. Needs Supabase (SUPABASE_DB_URL). Returns what it proposed.
@@ -292,7 +310,8 @@ def run_review(
         settings.max_candidates = max_candidates
     with Memory(memory_path or config.HARCERZ_MEMORY_DB) as memory:
         graph = build_review_graph(
-            store, memory, reader=reader, triager=triager, search=search, query_writer=query_writer, settings=settings
+            store, memory, reader=reader, triager=triager, search=search, query_writer=query_writer,
+            site_checker=site_checker or SmallModelSiteChecker(), settings=settings
         )
         state = graph.invoke(
             {"today": (today or date.today()).isoformat(), "cleanup": cleanup, "discovery": discovery,

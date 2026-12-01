@@ -114,3 +114,84 @@ def test_write_search_queries_dedupes_and_limits():
     assert queries == ["a b", "c d"]
     system = model.calls[0][0].content
     assert "FOCUS" in system and "- Jonathan Haidt" in system and "- Zakaz telefonów" in system
+
+
+def test_queries_ask_for_the_platforms_kind_of_source():
+    from harcerz_socjalny.discovery import SearchQueries
+
+    model = FakeModel(lambda _: SearchQueries(queries=["q"]))
+    write_search_queries([], [], focus="F", model=model, platform="facebook")
+    write_search_queries([], [], focus="F", model=model, platform="web")
+    fb, web = (call[0].content for call in model.calls)
+    assert "Facebook pages of organizations" in fb and "blogs, newsletters" not in fb
+    assert "blogs, newsletters" in web and "not general news portals" in web
+
+
+def test_web_search_maps_results_to_sites_without_a_filter():
+    seen = []
+
+    def search(q):
+        seen.append(q)
+        return [{"title": "Jak ograniczyć ekrany – Blog X", "link": "https://www.blog-x.pl/2026/11/ekrany?utm_source=g"},
+                {"title": "Onet", "link": "https://wiadomosci.onet.pl/kraj/x"},
+                {"title": "Wikipedia", "link": "https://pl.wikipedia.org/wiki/Smartfon"}]
+
+    hits, errors = search_accounts(["ekrany dzieci"], search, "web")
+    assert seen == ["ekrany dzieci"] and errors == []
+    assert hits == [{"query": "ekrany dzieci", "platform": "web", "url": "https://blog-x.pl/", "name": None}]
+
+
+# ---------------------------------------------------------------- site check
+
+
+def test_home_meta():
+    from harcerz_socjalny.discovery import home_meta
+
+    html = ('<html><head><title> Blog  X | o dzieciach </title><meta property="og:description" content="Og">'
+            '<meta name="description" content="Piszemy o dzieciach i ekranach."></head></html>')
+    assert home_meta(html) == ("Blog X | o dzieciach", "Og")
+    assert home_meta("<html></html>") == ("", "")
+
+
+def test_small_model_site_checker_sends_home_page_and_recent_titles():
+    import httpx
+
+    from harcerz_socjalny.discovery import SmallModelSiteChecker
+    from harcerz_socjalny.models import SiteProfile
+
+    profile = SiteProfile(name="Blog X", kind="blog", language="pl", topics="screens", regular=True, reason="r")
+    model = FakeModel(lambda _: profile)
+
+    def fetch(url):
+        html = '<title>Blog X</title><meta name="description" content="O dzieciach i ekranach">'
+        return httpx.Response(200, text=html, request=httpx.Request("GET", url))
+
+    posts = [Post(url="https://blog-x.pl/a", text="Szkoła bez telefonów\n\nTreść..."), Post(text="Drugi wpis")]
+    assert SmallModelSiteChecker(model=model, fetch=fetch)("https://blog-x.pl/", posts) == profile
+    assert model.schema is SiteProfile
+    human = model.calls[0][1].content
+    assert "Address: https://blog-x.pl/" in human and "Home page title: Blog X" in human
+    assert "Home page description: O dzieciach i ekranach" in human
+    assert "- Szkoła bez telefonów" in human and "- Drugi wpis" in human and "Treść" not in human
+
+    def down(url):
+        raise httpx.ConnectError("down")
+
+    SmallModelSiteChecker(model=model, fetch=down)("https://blog-x.pl/", [])  # still asks, from what it has
+    assert "Home page title: (none)" in model.calls[1][1].content and "(none found)" in model.calls[1][1].content
+
+
+def test_check_candidate_with_a_site_checker():
+    from harcerz_socjalny.models import SiteProfile
+
+    def checker(kind):
+        return lambda url, posts: SiteProfile(name="S", kind=kind, language="pl", topics="t", regular=True, reason="why")
+
+    site = {"platform": "web", "url": "https://blog-x.pl/", "name": None}
+    page = AccountPage(posts=[Post(url="https://blog-x.pl/a", text="smartfony w szkołach")])
+    ok = check_candidate(site, reader=reader_returning(page), triager=triage_by_word, min_relevance=8,
+                         site_checker=checker("blog"))
+    assert ok["verdict"] == "candidate" and ok["site"]["kind"] == "blog"
+    shop = check_candidate(site, reader=reader_returning(page), triager=lambda items: 1 / 0, min_relevance=8,
+                           site_checker=checker("shop"))  # no triage for the wrong kind
+    assert shop["verdict"] == "screened_out" and shop["reason"] == "site kind: shop (why)" and shop["posts"] == 1

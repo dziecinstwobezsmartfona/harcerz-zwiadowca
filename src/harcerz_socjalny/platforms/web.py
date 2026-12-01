@@ -72,5 +72,7 @@ WEB = Platform(
     example="https://example.org/",
     account_url=site_url,
     catch_all=True,
-    discoverable=False,  # until roadmap step 4 (site check): linked sites are recorded as leads only
+    search_targets="blogs, newsletters (for example on Substack) and websites of organizations, research centres, "
+    "experts, specialised media and public institutions (not general news portals)",
+    # discovery checks a web candidate's kind first (discovery.check_site), then triages it like any account
 )

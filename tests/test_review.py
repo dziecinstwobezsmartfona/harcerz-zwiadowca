@@ -3,7 +3,7 @@
 from datetime import date, datetime
 
 from harcerz_socjalny.memory import Memory
-from harcerz_socjalny.models import AccountPage, Post
+from harcerz_socjalny.models import AccountPage, Post, SiteProfile
 from harcerz_socjalny.reader import ReadResult
 from harcerz_socjalny.review import (
     ReviewSettings,
@@ -95,13 +95,17 @@ class FakeStore:
 GOOD = "https://facebook.com/good-fund"
 WEAK = "https://facebook.com/weak-fund"
 BROKEN = "https://facebook.com/broken-page"
-LINKED_SITE = "https://badania.example.edu/raport"  # a web lead: recorded, but web isn't discoverable yet
+LINKED_SITE = "https://badania.example.edu/raport"  # a link in a relevant post: a web lead for its site
+SITE = "https://badania.example.edu/"
 
 
 def fake_reader(url, memory=None, platform="facebook"):
     if url == BROKEN:
         raise RuntimeError("browser crashed")
-    text = "smartfony a sen dzieci" if url == GOOD else "kiermasz ciast"
+    if platform == "web":
+        text = "kiermasz ciast" if "nudny" in url else "smartfony w szkołach: nowy raport"
+    else:
+        text = "smartfony a sen dzieci" if url == GOOD else "kiermasz ciast"
     return ReadResult(page=AccountPage(posts=[Post(url=f"{url}/posts/1", text=text)]), stats={})
 
 
@@ -109,17 +113,28 @@ def fake_triager(items):
     return [{**it, "relevance": 9 if "smartfon" in it["text"] else 2, "relevance_reason": "r"} for it in items]
 
 
-def review(tmp_path, store, **kw):
+def site_checker(kind="research", name="Instytut Badań"):
+    calls = []
+
+    def check(url, posts):
+        calls.append(url)
+        return SiteProfile(name=name, kind=kind, language="pl", topics="children and screens", regular=True, reason="r")
+
+    check.calls = calls
+    return check
+
+
+def review(tmp_path, store, linked_site=False, **kw):
     memory_path = tmp_path / "memory.db"
     with Memory(memory_path) as m:  # the daily run remembered these mentions in relevant posts
         m.remember_mentions("2026-11-25", [
             {"item_key": "https://facebook.com/acc-1/posts/7", "platform": "facebook", "relevance": 9,
              "account_url": "https://facebook.com/acc-1",
              "mentioned_accounts": [{"name": "Good", "url": GOOD}, {"name": "Acc 2", "url": "https://facebook.com/acc-2"}],
-             "external_link": LINKED_SITE},
+             "external_link": LINKED_SITE if linked_site else None},
         ])
     defaults = {"store": store, "memory_path": memory_path, "reader": fake_reader, "triager": fake_triager,
-                "today": TODAY}
+                "site_checker": site_checker(), "today": TODAY}
     return run_review(**{**defaults, **kw})
 
 
@@ -137,10 +152,12 @@ def test_review_proposes_removals_and_candidates(tmp_path, monkeypatch):
         queries_seen.append(q)
         return [{"title": "Weak | Facebook", "link": WEAK}, {"title": "Broken", "link": BROKEN}]
 
-    stats = review(tmp_path, store, search=search, query_writer=lambda names, titles: ["cyfrowe dzieciństwo"])
+    stats = review(tmp_path, store, search=search, query_writer=lambda names, titles, platform: ["cyfrowe dzieciństwo"])
 
     assert [(r["account_id"], r["reason"]) for r in stats["removals"]] == [(2, "no_relevant_posts")]
-    assert queries_seen == ["cyfrowe dzieciństwo site:facebook.com"]
+    # one query per searchable platform; the Facebook links found by the web query aren't web sites
+    assert queries_seen == ["cyfrowe dzieciństwo site:facebook.com", "cyfrowe dzieciństwo"]
+    assert stats["search_queries"] == ["facebook: cyfrowe dzieciństwo", "web: cyfrowe dzieciństwo"]
     verdicts = {c["url"]: c["verdict"] for c in stats["candidates"]}
     assert verdicts == {GOOD: "candidate", WEAK: "screened_out", BROKEN: "unreachable"}  # acc-2 is known
     assert len(stats["errors"]) == 1 and "browser crashed" in stats["errors"][0]
@@ -157,9 +174,7 @@ def test_review_proposes_removals_and_candidates(tmp_path, monkeypatch):
 def test_review_without_search_uses_mentions_only(tmp_path):
     stats = review(tmp_path, FakeStore([acc(1), acc(2)]))
     assert stats["search_queries"] == []
-    assert [c["url"] for c in stats["candidates"]] == [GOOD]  # not the linked site (web isn't discoverable yet)
-    with Memory(tmp_path / "memory.db") as m:
-        assert ("https://badania.example.edu/", "web") in [(r["account_url"], r["platform"]) for r in m.recent_mentions("2026-11-01")]
+    assert [c["url"] for c in stats["candidates"]] == [GOOD]
 
 
 def test_dry_run_and_switches(tmp_path):
@@ -173,9 +188,70 @@ def test_dry_run_and_switches(tmp_path):
 
 
 def test_failing_query_writer_does_not_stop_discovery(tmp_path):
-    def broken_writer(names, titles):
+    def broken_writer(names, titles, platform):
         raise ValueError("model down")
 
     stats = review(tmp_path, FakeStore([acc(1), acc(2)]), search=lambda q: [], query_writer=broken_writer)
+    assert [e.split(":")[0] for e in stats["errors"]] == ["facebook search queries", "web search queries"]
     assert "model down" in stats["errors"][0]
     assert [c["url"] for c in stats["candidates"]] == [GOOD]
+
+
+# ---------------------------------------------------------------- websites
+
+
+def test_a_linked_site_is_checked_and_proposed(tmp_path):
+    checker = site_checker(kind="research", name="Instytut Badań")
+    store = FakeStore([acc(1), acc(2)])
+    stats = review(tmp_path, store, linked_site=True, site_checker=checker)
+
+    assert {c["url"]: c["verdict"] for c in stats["candidates"]} == {GOOD: "candidate", SITE: "candidate"}
+    assert checker.calls == [SITE]  # only web candidates get the site check
+    assert next(c for c in stats["candidates"] if c["url"] == SITE)["site"] == "research"
+    site = next(c for c in store.saved[0]["candidates"] if c["url"] == SITE)
+    assert site["platform"] == "web" and site["name"] == "Instytut Badań"  # the name comes from the site check
+    assert site["discovery"]["check"]["site"]["kind"] == "research"
+    assert site["discovery"]["found_via"]["mentions"] == 1
+
+
+def test_a_site_of_the_wrong_kind_is_screened_out_without_triage(tmp_path):
+    triaged = []
+
+    def triager(items):
+        triaged.extend(it["url"] for it in items)
+        return fake_triager(items)
+
+    store = FakeStore([acc(1), acc(2)])
+    stats = review(tmp_path, store, linked_site=True, triager=triager, site_checker=site_checker(kind="general_news"))
+    assert {c["url"]: c["verdict"] for c in stats["candidates"]}[SITE] == "screened_out"
+    assert not any(SITE in u for u in triaged)
+    out = next(c for c in store.saved[0]["screened_out"] if c["url"] == SITE)
+    assert out["discovery"]["check"]["reason"].startswith("site kind: general_news")
+
+
+def test_web_search_finds_sites_within_their_own_budget(tmp_path, monkeypatch):
+    import harcerz_socjalny.review as review_module
+
+    settings = ReviewSettings(window_days=28, min_checks=3, min_reviewed=2, max_failures=3, max_candidates=5,
+                              max_web_candidates=2, min_relevance=8)
+    monkeypatch.setattr(review_module, "ReviewSettings", lambda: settings)
+
+    def search(q):
+        if q.endswith("site:facebook.com"):
+            return []
+        return [
+            {"title": "Artykuł o smartfonach", "link": "https://www.blog-a.pl/2026/11/artykul"},
+            {"title": "Inny", "link": "https://blog-b.org/post"},
+            {"title": "Trzeci", "link": "https://nudny-c.pl/x"},
+            {"title": "Portal", "link": "https://wiadomosci.onet.pl/kraj/x"},  # never a site to follow
+            {"title": "FB", "link": "https://www.facebook.com/SomePage"},  # Facebook's, not web's
+        ]
+
+    def writer(names, titles, platform):
+        return ["szkoła bez telefonów"] if platform == "web" else ["q1"]
+
+    stats = review(tmp_path, FakeStore([acc(1), acc(2)]), search=search, query_writer=writer)
+    web = [c for c in stats["candidates"] if c["url"] != GOOD]
+    assert len(web) == 2  # the web budget, separate from Facebook's
+    assert {c["url"] for c in web} <= {"https://blog-a.pl/", "https://blog-b.org/", "https://nudny-c.pl/"}
+    assert all(c["name"] == "Instytut Badań" for c in web)  # an article's title is never used as the site's name

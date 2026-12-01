@@ -89,7 +89,8 @@ def test_falls_back_to_common_feed_paths():
     assert len(result.page.posts) == 1
 
 
-def test_html_at_a_feed_path_is_not_a_feed():
+def test_html_at_a_feed_path_is_not_a_feed(monkeypatch):
+    monkeypatch.setattr(config, "HARCERZ_WEB_LISTING_FALLBACK", False)
     web = FakeWeb({SITE: "<html>x</html>", "https://example.org/feed": "<html><body>Not a feed</body></html>"})
     result = read(web)
     assert result.page.blocked and "no RSS/Atom feed" in result.page.blocked_reason
@@ -196,3 +197,131 @@ def test_html_to_text():
     html = "<p>Pierwszy&nbsp;akapit</p><script>x()</script><ul><li>a</li><li>b</li></ul>"
     assert feeds.html_to_text(html) == "Pierwszy akapit\n\na\n\nb"
     assert feeds.html_to_text(None) == ""
+
+
+# ---------------------------------------------------------------- sites without a feed: the listing page
+
+from test_analyze import FakeModel  # noqa: E402
+
+from harcerz_socjalny.models import ListingArticle, ListingPage  # noqa: E402
+
+
+def scripted(*responses):
+    """A FakeModel answering each call with the next ListingPage."""
+    queue = list(responses)
+    return FakeModel(lambda _: queue.pop(0))
+
+
+HOME = """<html><body><nav><a href="/">Start</a><a href="/o-nas">O nas</a><a href="/aktualnosci">Aktualności</a></nav>
+<main><a href="/aktualnosci/szkola-bez-telefonow">Szkoła bez telefonów: pierwsze wyniki</a>
+<a href="/aktualnosci/szkola-bez-telefonow#comments">3 komentarze</a>
+<a href="/aktualnosci/raport-2026"><img src="/a.jpg" alt=""></a>
+<a href="/files/raport.pdf">Raport (PDF)</a><a href="/logo.png">Logo</a>
+<a href="https://facebook.com/fundacja">Facebook</a></main></body></html>"""
+
+
+def page(title: str, body: str, date: str | None = None) -> str:
+    meta = f'<meta property="article:published_time" content="{date}">' if date else ""
+    paras = "".join(f"<p>{body} Zdanie {i} o tym, jak szkoły ograniczają telefony uczniów.</p>" for i in range(8))
+    return f"<html><head><title>{title}</title>{meta}</head><body><article><h1>{title}</h1>{paras}</article></body></html>"
+
+
+def listing_web(**extra) -> FakeWeb:
+    return FakeWeb({SITE: HOME,
+                    "https://example.org/aktualnosci/szkola-bez-telefonow": page("Szkoła bez telefonów", "Wyniki.", "2026-11-28"),
+                    "https://example.org/aktualnosci/raport-2026": page("Raport 2026", "Raport."), **extra})
+
+
+def test_page_links_keeps_the_sites_own_pages_once():
+    links = feeds.page_links(HOME, SITE)
+    assert links == [
+        ("https://example.org/o-nas", "O nas"),
+        ("https://example.org/aktualnosci", "Aktualności"),
+        ("https://example.org/aktualnosci/szkola-bez-telefonow", "Szkoła bez telefonów: pierwsze wyniki"),
+        ("https://example.org/aktualnosci/raport-2026", "raport 2026"),  # an image-only link: the address's last part
+        ("https://example.org/files/raport.pdf", "Raport (PDF)"),
+    ]
+    assert feeds.format_links(links[:2]) == "1. O nas | /o-nas\n2. Aktualności | /aktualnosci"
+
+
+def test_a_site_without_a_feed_is_read_from_its_listing_page(mem):
+    model = scripted(ListingPage(articles=[ListingArticle(index=3, title="Szkoła bez telefonów"),
+                                           ListingArticle(index=4, title="Raport 2026", date="2026-11-25"),
+                                           ListingArticle(index=99, title="invented")]))
+    result = feeds.read_feed_account(SITE, mem, "web", model, fetch=listing_web(), now=NOW)
+
+    assert model.schema is ListingPage
+    human = model.calls[0][1].content
+    assert "3. Szkoła bez telefonów: pierwsze wyniki | /aktualnosci/szkola-bez-telefonow" in human
+    first, second = result.page.posts  # the invented number is ignored
+    assert first.url == "https://example.org/aktualnosci/szkola-bez-telefonow" and first.posted_at == "2026-11-28"
+    assert first.text.startswith("Szkoła bez telefonów\n\nWyniki.")
+    assert second.url == "https://example.org/aktualnosci/raport-2026" and second.posted_at == "2026-11-25"
+    assert result.stats["method"] == "listing" and result.stats["model_called"] is True
+    assert result.stats["articles_found"] == 2 and result.stats["articles_fetched"] == 2
+    assert mem.listing_url(SITE) == SITE
+
+
+def test_the_listing_follows_the_news_section_once():
+    news = '<html><body><a href="/aktualnosci/szkola-bez-telefonow">Szkoła bez telefonów: pierwsze wyniki</a></body></html>'
+    model = scripted(ListingPage(news_page=2), ListingPage(articles=[ListingArticle(index=1, title="Szkoła")]))
+    result = feeds.read_feed_account(SITE, None, "web", model, fetch=listing_web(**{"https://example.org/aktualnosci": news}),
+                                     now=NOW)
+    assert len(model.calls) == 2 and result.stats["listing_url"] == "https://example.org/aktualnosci"
+    assert [p.url for p in result.page.posts] == ["https://example.org/aktualnosci/szkola-bez-telefonow"]
+
+
+def test_cached_listing_page_seen_and_old_articles(mem):
+    mem.remember_listing(SITE, "https://example.org/aktualnosci")
+    mem.remember_items([{"item_key": "https://example.org/aktualnosci/szkola-bez-telefonow", "platform": "web"}])
+    news = HOME.replace("<nav>", "<div>").replace("</nav>", "</div>")
+    web = listing_web(**{"https://example.org/aktualnosci": news})
+    model = scripted(ListingPage(articles=[ListingArticle(index=3, title="Seen"),
+                                           ListingArticle(index=4, title="Old", date="2026-10-01")]))
+    result = feeds.read_feed_account(SITE, mem, "web", model, fetch=web, now=NOW)
+    assert "https://example.org/aktualnosci" in web.requested
+    assert result.page.posts == []
+    assert result.stats["posts_skipped_seen"] == 1 and result.stats["posts_skipped_old"] == 1
+    assert result.stats["blocked"] is False  # articles were found: the site is fine, just nothing new
+
+
+def test_nothing_found_on_the_listing_page_is_blocked(mem):
+    model = scripted(ListingPage())
+    result = feeds.read_feed_account(SITE, mem, "web", model, fetch=listing_web(), now=NOW)
+    assert result.page.blocked and result.page.blocked_reason == "no feed, and no articles found on the listing page"
+    assert mem.listing_url(SITE) is None
+
+
+def test_a_page_without_links_needs_no_model_call():
+    model = scripted()
+    result = feeds.read_feed_account(SITE, None, "web", model, fetch=FakeWeb({SITE: "<html><body>JS app</body></html>"}),
+                                     now=NOW)
+    assert result.page.blocked and result.stats["model_called"] is False and model.calls == []
+
+
+PRESS = """<html><body><nav><a href="/about">About</a></nav>
+<a href="https://www.techpolicy.press/why-parental-consent/"><span>Article</span><span>11/28/26 · Tech Policy Press</span>
+<h3>Why Parental Consent Policies Do Not Help Families</h3><span>Read the article →</span></a>
+<a href="https://partner-org.org/">Our partner</a>
+<a href="https://www.instagram.com/p/abc/">Instagram post</a></body></html>"""
+
+
+def test_a_press_page_lists_items_on_other_sites():
+    links = feeds.page_links(PRESS, "https://example.org/news")
+    assert links == [  # the partner's home page and the Instagram post are left out
+        ("https://example.org/about", "About"),
+        ("https://www.techpolicy.press/why-parental-consent/",
+         "Article 11/28/26 · Tech Policy Press Why Parental Consent Policies Do Not Help Families Read the article →"),
+    ]
+    assert feeds.format_links(links, "https://example.org/news").splitlines() == [
+        "1. About | /about",
+        "2. Article 11/28/26 · Tech Policy Press Why Parental Consent Policies Do Not Help Families Read the article → "
+        "| https://www.techpolicy.press/why-parental-consent/",
+    ]
+    web = FakeWeb({SITE: '<html><a href="/news">The latest</a></html>', "https://example.org/news": PRESS,
+                   "https://www.techpolicy.press/why-parental-consent/": page("Why Parental Consent", "Policy.", "2026-11-28")})
+    model = scripted(ListingPage(news_page=1), ListingPage(articles=[ListingArticle(index=2, title="Why Parental Consent",
+                                                                                   date="2026-11-28")]))
+    result = feeds.read_feed_account(SITE, None, "web", model, fetch=web, now=NOW)
+    assert [p.url for p in result.page.posts] == ["https://www.techpolicy.press/why-parental-consent/"]
+    assert result.page.posts[0].posted_at == "2026-11-28"

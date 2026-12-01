@@ -33,9 +33,9 @@ def test_account_url_uses_the_platform_rule():
         platforms.account_url("myspace", "https://myspace.com/x")
 
 
-def test_only_one_catch_all_and_web_is_not_discoverable_yet():
+def test_only_one_catch_all_and_research_is_not_discoverable():
     assert [n for n in platforms.names() if platforms.get(n).catch_all] == ["web"]
-    assert [n for n in platforms.names() if platforms.get(n).discoverable] == ["facebook"]
+    assert [n for n in platforms.names() if platforms.get(n).discoverable] == ["facebook", "web"]
 
 
 @pytest.mark.parametrize("name", platforms.names())
@@ -75,10 +75,11 @@ def test_read_account_rejects_unknown_platforms_and_reader_kinds(monkeypatch):
         reader.read_account("https://facebook.com/FundacjaX", platform="facebook")
 
 
-def test_review_searches_platforms_with_a_search_filter():
+def test_review_searches_platforms_that_say_what_to_look_for():
     from harcerz_socjalny.review import searchable_platforms
 
-    assert searchable_platforms() == ["facebook"]  # web has no search filter (step 4)
+    assert searchable_platforms() == ["facebook", "web"]
+    assert platforms.get("web").search_filter is None  # web hits go through its account rule instead
 
 
 # ---------------------------------------------------------------- facebook

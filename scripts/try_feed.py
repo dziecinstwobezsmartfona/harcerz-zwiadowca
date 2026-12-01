@@ -1,6 +1,7 @@
 """Read one website through its RSS/Atom feed with the real feed reader, and print the posts and stats.
 
-No memory, no model, no Supabase: nothing is remembered or published, so it can be run any number of times.
+No memory, no Supabase: nothing is remembered or published, so it can be run any number of times.
+A site without a feed is read through its listing page, which calls the small model (SMALL_MODEL, OpenAI key from .env).
 
 Usage:  uv run python scripts/try_feed.py https://example.org [more sites ...]
 """
