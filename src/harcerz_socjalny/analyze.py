@@ -25,7 +25,7 @@ TRIAGE_PROMPT = """You are the social media scout of a Polish foundation. Below 
 
 You get new posts from accounts the foundation follows, as blocks "### Item N".
 Give every post one assessment:
-- relevance 0-10: how useful the post is to the foundation today. Be strict: 8-10 only for posts with
+- relevance 0-10: how useful the post is to the foundation today. Be strict, give high grades only for posts with
   concrete, new information (a study, a law, a policy change, a notable initiative or campaign);
   generic opinions, greetings, promotions and reposts of old news score low.
 - category: research (studies, reports, data), policy_law (laws, regulations, government decisions),
