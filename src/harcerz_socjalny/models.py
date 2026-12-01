@@ -33,6 +33,12 @@ class Post(BaseModel):
     external_link: str | None = Field(None, description="Link to an article or website shared in the post, if any")
 
 
+class ResearchPost(Post):
+    """A paper from a research reader (research.py). Never an LLM schema: the reader fills it from the API."""
+
+    author: str | None = Field(None, description="The journal, or '<server> (preprint)'; replaces the account name")
+
+
 class AccountPage(BaseModel):
     blocked: bool = Field(
         False,

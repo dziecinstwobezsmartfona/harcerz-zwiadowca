@@ -1,15 +1,34 @@
+def setup_logging(verbosity: int) -> None:
+    """Log to stdout. 0: warnings and errors only; 1 (-v): + the agent's progress; 2 (-vv): + debug and libraries
+    (HTTP requests, ...)."""
+    import logging
+    import sys
+
+    logging.basicConfig(
+        level=logging.INFO if verbosity >= 2 else logging.WARNING,
+        format="%(asctime)s %(levelname)-7s %(module)s: %(message)s",
+        datefmt="%H:%M:%S",
+        stream=sys.stdout,
+        force=True,
+    )
+    logging.getLogger("harcerz_socjalny").setLevel(
+        logging.DEBUG if verbosity >= 2 else logging.INFO if verbosity == 1 else logging.WARNING
+    )
+
+
 def main() -> None:
     """CLI: run the daily pipeline once, or the account review.
 
-    uv run harcerz-socjalny [--limit N]
-    uv run harcerz-socjalny --review-accounts [--no-cleanup] [--no-discovery] [--max-candidates N] [--dry-run]
+    uv run harcerz-socjalny [--limit N] [-v | -vv]
+    uv run harcerz-socjalny --review-accounts [--no-cleanup] [--no-discovery] [--max-candidates N] [--dry-run] [-v | -vv]
     """
     import argparse
     import json
-    import logging
 
     parser = argparse.ArgumentParser(prog="harcerz-socjalny", description="Run the daily digest pipeline once")
     parser.add_argument("--limit", type=int, default=None, help="max accounts to read (default: HARCERZ_MAX_ACCOUNTS)")
+    parser.add_argument("-v", "--verbose", action="count", default=0,
+                        help="log progress to stdout (-vv: also debug messages and library logs such as HTTP requests)")
     review = parser.add_argument_group("account review (instead of the daily run)")
     review.add_argument("--review-accounts", action="store_true",
                         help="propose accounts to remove and discover new ones (proposals go to Supabase)")
@@ -20,7 +39,7 @@ def main() -> None:
     review.add_argument("--dry-run", action="store_true", help="print the proposals without saving them")
     args = parser.parse_args()
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    setup_logging(args.verbose)
     # imported here so `import harcerz_socjalny` stays light
     if args.review_accounts:
         from .review import run_review

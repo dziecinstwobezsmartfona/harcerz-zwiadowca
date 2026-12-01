@@ -27,6 +27,8 @@ NOT_SITES = {
     "google.com", "google.pl", "bing.com", "wikipedia.org", "amazon.com", "amazon.pl", "allegro.pl", "empik.com",
     "apps.apple.com", "play.google.com", "drive.google.com", "docs.google.com", "forms.gle", "dropbox.com",
     "change.org", "zrzutka.pl", "pomagam.pl", "gofundme.com", "patronite.pl", "buycoffee.to",
+    # research infrastructure: single papers, not sites to follow (searches are the research platform's accounts)
+    "doi.org", "ncbi.nlm.nih.gov", "researchgate.net", "academia.edu", "semanticscholar.org", "scholar.archive.org",
 }
 
 

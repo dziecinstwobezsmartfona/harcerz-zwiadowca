@@ -92,6 +92,7 @@ def test_prompt_contains_focus_and_numbered_items():
     system, human = model.calls[0]
     assert "SMARTPHONE FREE" in system.content
     assert "### Item 1" in human.content and "https://example.org/study" in human.content
+    assert "scientific papers" in system.content and "preprint is not peer" in system.content
 
 
 def test_long_text_is_truncated():
@@ -160,6 +161,7 @@ def test_digest_prompt_has_recent_stories_and_asks_for_polish():
     system, human = model.calls[0]
     assert "2026-11-28: Zakaz telefonów w Holandii | Szczegóły" in system.content
     assert "2026-11-30" in system.content and "in Polish" in system.content
+    assert "preprint, bez recenzji" in system.content
     assert "### Item 1" in human.content and "Category: research" in human.content
 
 

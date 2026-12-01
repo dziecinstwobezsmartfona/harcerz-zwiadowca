@@ -3,8 +3,9 @@
 [![CI](https://github.com/dziecinstwobezsmartfona/harcerz-socjalny/actions/workflows/ci.yml/badge.svg)](https://github.com/dziecinstwobezsmartfona/harcerz-socjalny/actions/workflows/ci.yml)
 
 A local AI agent for the Polish NGO **Dzieciństwo Bez Smartfona** ("Smartphone-Free Childhood").
-Once a day it reads the accounts the foundation follows (Facebook pages, and blogs and websites through their
-RSS/Atom feeds), keeps only posts it has not seen before, scores how relevant they are to the foundation's mission, and writes a short daily digest
+Once a day it reads the accounts the foundation follows (Facebook pages, blogs and websites through their
+RSS/Atom feeds, and saved searches for new scientific papers on PubMed and OpenAlex), keeps only posts it has not
+seen before, scores how relevant they are to the foundation's mission, and writes a short daily digest
 **in Polish**: the main stories, why they matter, and ideas for articles or posts. The digest is published to
 Supabase, which serves as a backend Postgres database for the foundation's front-end. Readers' verdicts on the posts flow back and help the agent
 decide which accounts are worth following, and it proposes new ones it finds.
@@ -31,6 +32,7 @@ flowchart LR
 
     browser --> fb["Facebook pages"]
     agent --> sites["Blogs and websites<br/>RSS/Atom feeds over HTTP"]
+    agent --> papers["PubMed and OpenAlex<br/>saved searches for new papers"]
     agent --> llm["OpenAI via LangChain<br/>small model: extraction<br/>large model: judgment"]
     agent --> serper["Serper web search<br/>account discovery"]
     agent -. traces .-> langsmith["LangSmith"]
@@ -44,7 +46,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    A["select_accounts<br/>sync accounts from Supabase"] --> B["read_accounts<br/>Facebook: browser snapshot of unseen posts,<br/>small model extracts them<br/>websites: new feed entries, no model"]
+    A["select_accounts<br/>sync accounts from Supabase"] --> B["read_accounts<br/>Facebook: browser snapshot of unseen posts,<br/>small model extracts them<br/>websites: new feed entries; research: new papers<br/>(no model for either)"]
     B --> C["dedupe<br/>normalized URL + text hash"]
     C --> D["triage<br/>large model scores 0-10<br/>and assigns a category"]
     D --> E["digest<br/>large model writes the<br/>Polish digest from posts >= min_relevance"]
@@ -78,6 +80,10 @@ flowchart LR
   the feed's full text when it has it, otherwise the article's main text (trafilatura, only where robots.txt allows),
   capped at 1500 characters. Links shared in relevant posts are remembered as leads for discovering new sites
   (national news portals and social networks excluded).
+- **Research through APIs, not journal websites.** An account is a saved search: a PubMed or OpenAlex search URL
+  (a journal is an OpenAlex ISSN filter) ([research.py](src/harcerz_socjalny/research.py)). Each paper becomes one
+  post keyed by its DOI, so the same paper found twice, or shared on Facebook, is processed once. The journal is shown
+  as the author, the abstract's conclusions and results come first, and preprints are marked as not peer reviewed.
 - **Each post is processed once**, keyed by its normalized URL and a hash of its text (Facebook sometimes shows the
   same post under different links).
 - **Structured output everywhere** (`with_structured_output` and Pydantic models). The digest model cites posts by
@@ -106,6 +112,7 @@ src/harcerz_socjalny/
   extract.py          small model: snapshots -> structured posts
   reader.py           reads one account with its platform's reader (browser + extraction for Facebook)
   feeds.py            the feed reader for websites: RSS/Atom, article text, no model
+  research.py         the research reader: saved PubMed / OpenAlex searches -> papers, no model
   dedupe.py           stable keys for posts
   analyze.py          large model: triage and the Polish digest
   publish.py          Supabase publisher + local outbox
@@ -140,6 +147,7 @@ tests/                pytest suite (no browser, LLM or network)
 ```bash
 uv run harcerz-socjalny                       # daily run
 uv run harcerz-socjalny --limit 3             # read at most 3 accounts
+uv run harcerz-socjalny -v                    # log progress to stdout (-vv: also HTTP requests and other library logs)
 uv run harcerz-socjalny --review-accounts     # clean-up + discovery proposals
 uv run harcerz-socjalny --review-accounts --no-discovery --dry-run
 
@@ -148,16 +156,20 @@ uv run python scripts/accounts.py accept <id> # or: dismiss <id>
 uv run python scripts/accounts.py list --status active
 uv run python scripts/accounts.py add https://example.org --name "Blog X"   # platform taken from the URL
 uv run python scripts/try_feed.py https://example.org                       # read a site's feed, nothing saved
+uv run python scripts/accounts.py add "https://pubmed.ncbi.nlm.nih.gov/?term=smartphone+adolescents" --name "PubMed: smartfony"
+uv run python scripts/try_research.py "https://pubmed.ncbi.nlm.nih.gov/?term=smartphone+adolescents"   # nothing saved
 ```
 
 Websites have three settings in `.env` (see [.env.example](.env.example)): `HARCERZ_WEB_MAX_ARTICLES` (10 new
 articles per site per run), `HARCERZ_WEB_MAX_AGE_DAYS` (14: older feed entries are skipped) and
-`HARCERZ_WEB_MAX_CHARS` (1500 characters of article text per post).
+`HARCERZ_WEB_MAX_CHARS` (1500 characters of article text per post). Research searches have
+`HARCERZ_RESEARCH_MAX_ITEMS` (20 papers per search per run), `HARCERZ_RESEARCH_MAX_AGE_DAYS` (30) and
+`HARCERZ_RESEARCH_MAX_CHARS` (1500). OpenAlex searches need a free `OPENALEX_API_KEY`; `NCBI_API_KEY` is optional.
 
 To try it without touching the real memory or Supabase, point it at a throwaway database and outbox:
 
 ```bash
-HARCERZ_MEMORY_DB=data/memory-test.db SUPABASE_DB_URL= HARCERZ_OUTBOX_DIR=data/outbox-test uv run harcerz-socjalny --limit 3
+HARCERZ_MEMORY_DB=data/memory-test.db SUPABASE_DB_URL= HARCERZ_OUTBOX_DIR=data/outbox-test uv run harcerz-socjalny --limit 3 -v
 ```
 
 ## Scheduling (Linux)
@@ -193,9 +205,10 @@ every push.
 
 ## Limitations
 
-- Facebook and websites with an RSS/Atom feed so far. A site without a feed is reported as a failed check. A new
+- Facebook, websites with an RSS/Atom feed, and PubMed / OpenAlex searches so far (abstracts only; a preprint and
+  its later published version count as two papers). A site without a feed is reported as a failed check. A new
   platform is a module in `src/harcerz_socjalny/platforms/` plus, if it isn't read in the browser, a reader in
-  `reader.py`. Sites are not yet proposed by discovery: linked sites are only recorded as leads.
+  `reader.py`. Sites and research searches are not yet proposed by discovery: linked sites are only recorded as leads.
 - It reads Facebook's page through the accessibility tree, so a big change to Facebook's interface can break the
   browser step (the extraction step reports a blocked or empty page rather than inventing posts).
 - Facebook sometimes shows the same post under a different link; the text hash catches it, at the cost of one

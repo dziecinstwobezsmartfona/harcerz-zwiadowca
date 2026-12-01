@@ -209,7 +209,8 @@ class Memory:
     def filter_unseen(self, posts: list[Post], *, platform: str, author: str | None = None) -> list[dict[str, Any]]:
         """Return only posts never seen before (same URL or same text), without duplicates within the batch.
 
-        Each returned item is the post as a dict plus 'item_key', 'content_hash', 'platform' and 'author'.
+        Each returned item is the post as a dict plus 'item_key', 'content_hash', 'platform' and 'author'
+        (the post's own author when it has one, e.g. a paper's journal, else `author`).
         """
         fresh: list[dict[str, Any]] = []
         batch_keys: set[str] = set()
@@ -237,7 +238,7 @@ class Memory:
                     "item_key": item_key,
                     "content_hash": text_hash,
                     "platform": platform,
-                    "author": author,
+                    "author": getattr(post, "author", None) or author,  # a paper's journal beats the account name
                 }
             )
         return fresh

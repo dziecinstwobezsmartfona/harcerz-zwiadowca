@@ -8,11 +8,12 @@ from urllib.parse import urlsplit
 from ..dedupe import normalize_url
 from .base import BrowserSpec, Platform
 from .facebook import FACEBOOK
+from .research import RESEARCH
 from .web import WEB
 
 __all__ = ["BrowserSpec", "Platform", "account_url", "for_link", "get", "names"]
 
-_REGISTRY: dict[str, Platform] = {p.name: p for p in (FACEBOOK, WEB)}
+_REGISTRY: dict[str, Platform] = {p.name: p for p in (FACEBOOK, RESEARCH, WEB)}
 
 
 def names() -> tuple[str, ...]:

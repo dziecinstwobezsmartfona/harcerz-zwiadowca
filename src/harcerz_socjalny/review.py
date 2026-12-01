@@ -147,7 +147,10 @@ def build_review_graph(
         if not state["cleanup"]:
             return {"removals": []}
         today = date.fromisoformat(state["today"])
-        return {"removals": removal_proposals(state["accounts"], state["perf"], state["proposals"], s, today)}
+        removals = removal_proposals(state["accounts"], state["perf"], state["proposals"], s, today)
+        log.info("clean-up: %d removal proposal(s)%s", len(removals),
+                 ": " + ", ".join(f"{r['url']} ({r['reason']})" for r in removals) if removals else "")
+        return {"removals": removals}
 
     def gather_candidates(state: ReviewState) -> ReviewState:
         if not state["discovery"]:
@@ -162,6 +165,7 @@ def build_review_graph(
             titles = [st["title"] for st in memory.recent_stories(days=s.window_days, before=today + timedelta(days=1))]
             try:
                 queries = query_writer(names, titles)
+                log.info("discovery: %d search quer(ies): %s", len(queries), "; ".join(queries))
             except Exception as e:  # without queries, the snowball leads still work
                 log.exception("writing search queries failed")
                 errors.append(f"search queries: {type(e).__name__}: {e}")
@@ -178,18 +182,23 @@ def build_review_graph(
             known_accounts(state["accounts"], s, today),
             s.max_candidates,
         )
+        log.info("discovery: %d search hit(s), %d candidate(s) to check", len(hits), len(candidates))
         return {"candidates": candidates, "queries": queries, "errors": state.get("errors", []) + errors}
 
     def check_candidates(state: ReviewState) -> ReviewState:
         # One at a time: the browser profile can only be open in one browser
         checked, errors = [], []
-        for c in state["candidates"]:
+        total = len(state["candidates"])
+        for n, c in enumerate(state["candidates"], 1):
+            log.info("[%d/%d] checking %s (score %s)", n, total, c["name"] or c["url"], c.get("score"))
             try:
                 check = check_candidate(c, reader=reader, triager=triager, min_relevance=s.min_relevance)
             except Exception as e:  # one broken page must not stop the review
                 log.exception("checking %s failed", c["url"])
                 errors.append(f"{c['url']}: {type(e).__name__}: {e}")
                 check = {"verdict": "unreachable", "reason": f"{type(e).__name__}: {e}"}
+            log.info("[%d/%d] %s: %s/%s relevant post(s)", n, total, check["verdict"], check.get("relevant_posts", 0),
+                     check.get("posts", 0))
             checked.append({**c, "check": check})
         return {"checked": checked, "errors": state.get("errors", []) + errors}
 
@@ -201,8 +210,11 @@ def build_review_graph(
                 found[verdict].append({"platform": c["platform"], "url": c["url"], "name": c["name"],
                                        "discovery": discovery_record(c, state["today"])})
         if state["dry_run"]:
+            log.info("dry run: nothing saved")
             return {"saved": {}}
-        return {"saved": store.save_review(state["removals"], found["candidate"], found["screened_out"])}
+        saved = store.save_review(state["removals"], found["candidate"], found["screened_out"])
+        log.info("saved: %s", saved)
+        return {"saved": saved}
 
     g = StateGraph(ReviewState)
     for node in (load, cleanup, gather_candidates, check_candidates, save):

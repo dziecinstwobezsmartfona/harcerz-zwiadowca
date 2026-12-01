@@ -372,6 +372,9 @@ def test_add_account_takes_the_platform_from_the_url(api, store):
     assert r.status_code == 201 and r.json()["platform"] == "facebook" and r.json()["url"] == "https://facebook.com/FundacjaX"
     r = send(api, "POST", "/v1/accounts", {"platform": "web", "url": "https://www.facebook.com/FundacjaY"})
     assert r.status_code == 422, "an explicit platform is not overridden"
+    r = send(api, "POST", "/v1/accounts", {"url": "https://pubmed.ncbi.nlm.nih.gov/?term=smartphone+sleep&sort=date"})
+    assert r.status_code == 201 and r.json()["platform"] == "research"
+    assert r.json()["url"] == "https://pubmed.ncbi.nlm.nih.gov/?term=smartphone+sleep"
     r = send(api, "POST", "/v1/accounts", {"url": "https://wiadomosci.onet.pl/kraj/x"})
     assert r.status_code == 422 and "not a web account" in r.json()["detail"]
 

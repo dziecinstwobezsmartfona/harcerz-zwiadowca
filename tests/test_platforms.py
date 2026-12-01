@@ -8,7 +8,7 @@ from harcerz_socjalny.platforms.facebook import account_url_from_link as acc
 
 
 def test_registry_lists_and_finds_platforms():
-    assert platforms.names() == ("facebook", "web")
+    assert platforms.names() == ("facebook", "research", "web")
     assert platforms.get("facebook").name == "facebook"
     assert platforms.get(" Facebook ").name == "facebook"
     with pytest.raises(ValueError, match="unsupported platform"):
@@ -35,7 +35,7 @@ def test_account_url_uses_the_platform_rule():
 
 def test_only_one_catch_all_and_web_is_not_discoverable_yet():
     assert [n for n in platforms.names() if platforms.get(n).catch_all] == ["web"]
-    assert not platforms.get("web").discoverable and platforms.get("facebook").discoverable
+    assert [n for n in platforms.names() if platforms.get(n).discoverable] == ["facebook"]
 
 
 @pytest.mark.parametrize("name", platforms.names())
@@ -147,3 +147,34 @@ def test_web_account_url_never_takes_another_platforms_link():
     with pytest.raises(ValueError, match="not a web account"):
         platforms.account_url("web", "https://www.facebook.com/FundacjaX")
     assert platforms.account_url("web", "https://example.org/x") == "https://example.org/"
+
+
+# ---------------------------------------------------------------- research
+
+
+def test_research_accounts_are_saved_searches():
+    search = platforms.get("research").account_url
+    assert search("https://pubmed.ncbi.nlm.nih.gov/?term=smartphone+adolescents&filter=simsearch2.ffrft&sort=date") == \
+        "https://pubmed.ncbi.nlm.nih.gov/?term=smartphone+adolescents"
+    assert search("https://pubmed.ncbi.nlm.nih.gov/?term=%28screen+time%29+AND+child*") == \
+        "https://pubmed.ncbi.nlm.nih.gov/?term=%28screen+time%29+AND+child%2A"
+    assert search("https://api.openalex.org/works?search=smartphone%20sleep&sort=cited_by_count:desc&page=2") == \
+        "https://openalex.org/works?search=smartphone+sleep"
+    assert search("https://openalex.org/works?filter=primary_location.source.issn:2168-6203") == \
+        "https://openalex.org/works?filter=primary_location.source.issn%3A2168-6203"
+
+
+def test_single_papers_are_not_research_accounts():
+    search = platforms.get("research").account_url
+    for url in ("https://pubmed.ncbi.nlm.nih.gov/12345678/", "https://pubmed.ncbi.nlm.nih.gov/?term=",
+                "https://openalex.org/W4389", "https://openalex.org/works", "https://example.org/?term=x"):
+        assert search(url) is None, url
+
+
+def test_research_links_belong_to_research_and_are_never_web_leads():
+    assert platforms.for_link("https://pubmed.ncbi.nlm.nih.gov/12345678/").name == "research"
+    assert platforms.for_link("https://api.openalex.org/works?search=x").name == "research"
+    site = platforms.get("web").account_url
+    for url in ("https://doi.org/10.1001/jamapediatrics.2026.1", "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC1/",
+                "https://www.researchgate.net/publication/1"):
+        assert site(url) is None, url

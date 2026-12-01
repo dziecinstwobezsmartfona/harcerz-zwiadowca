@@ -11,10 +11,11 @@ README.md has the user-facing overview and the architecture diagrams.
 uv sync                                         # install everything (Python 3.12, src layout; all dependency groups)
 uv run pytest                                   # tests
 uv run ruff check                               # lint (must stay clean; CI runs both)
-uv run harcerz-socjalny [--limit N]             # daily run
-uv run harcerz-socjalny --review-accounts [--no-cleanup] [--no-discovery] [--max-candidates N] [--dry-run]
+uv run harcerz-socjalny [--limit N] [-v|-vv]    # daily run (-v: progress on stdout; -vv: + library logs, HTTP requests)
+uv run harcerz-socjalny --review-accounts [--no-cleanup] [--no-discovery] [--max-candidates N] [--dry-run] [-v|-vv]
 uv run python scripts/accounts.py ...           # accept/dismiss proposals, manage accounts (until the front-end does it)
 uv run python scripts/try_feed.py <site> ...    # read websites with the real feed reader (no memory, model or Supabase)
+uv run python scripts/try_research.py <url> ... # run PubMed/OpenAlex searches with the real research reader (same)
 uv run harcerz-api                              # HTTP API for the DBS admin panel and downstream agents (PORT, default 8000)
 scripts/check_api_image.sh                      # build the API Docker image (Railway) and smoke-test it without a database; CI runs it
 scripts/check_api_db.sh                         # the API's SQL + the harcerz_api role on a throwaway Postgres in Docker; CI runs it
@@ -27,14 +28,18 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
 - Platforms: `platforms/` = registry (`get`, `names`, `for_link`, `account_url`) + one module per platform:
   `facebook.py` (hosts, account-URL rule, post links, search filter, `BrowserSpec`: post-marking JS, "See more",
   clutter, redirect unwrapping) and `web.py` (the catch-all: any other site; account = `https://<host>/`, or
-  `host/@name` on medium/substack; `NOT_SITES` = never followed: national news portals, social networks, shorteners...).
+  `host/@name` on medium/substack; `NOT_SITES` = never followed: national news portals, social networks, shorteners...)
+  and `research.py` (a saved search: `pubmed.ncbi.nlm.nih.gov/?term=` or `openalex.org/works?filter=&search=`).
   Stdlib only (the API imports it via `accounts.py`). `Platform.reader` names a reader kind in `reader.READERS`;
   `discoverable=False` (web) = mentions are recorded as leads but discovery doesn't propose them.
 - Reading: `reader.read_account` dispatches on the platform's reader kind. Kind "browser": `browser.py` (Playwright,
   persistent profile, per-post aria snapshots, stops at seen posts) -> `snapshot_filter.py` (strip clutter)
   -> `extract.py` (SMALL_MODEL -> `models.Post`). Kind "feed": `feeds.py` (RSS/Atom discovery, cached in the local
   `feeds` table; full text from the feed, else the article via trafilatura if robots.txt allows, else the summary;
-  title + text capped at HARCERZ_WEB_MAX_CHARS; no feed = blocked page; no model).
+  title + text capped at HARCERZ_WEB_MAX_CHARS; no feed = blocked page; no model). Kind "research": `research.py`
+  (PubMed esearch+efetch, OpenAlex /works with OPENALEX_API_KEY) -> `models.ResearchPost` (url = lowercase DOI URL,
+  author = journal, which `filter_unseen` uses instead of the account name; text = title, meta line, abstract with
+  conclusions/results first, capped at HARCERZ_RESEARCH_MAX_CHARS; no model).
 - `dedupe.py` keys (normalized URL + text hash; link hygiene for any URL, incl. Facebook's parameters). `analyze.py` triage + digest (LARGE_MODEL).
 - `publish.py` SupabasePublisher + local Outbox. `memory.py` local SQLite. `accounts.py` PostgresAccountStore
   (accounts, verdicts, proposal decisions; optional connection pool). `api_store.py` PostgresApiStore: the API's read queries.
@@ -87,7 +92,8 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
 ## Testing
 - Tests never touch a browser, an LLM, the network or real data: `run_daily()` / `run_review()` take fakes
   (tests/test_pipeline.py, tests/test_review.py with a FakeStore), analyze tests use a FakeModel (tests/test_analyze.py),
-  memory tests use a tmp SQLite file, feed tests a FakeWeb `fetch` with fixture XML/HTML (tests/test_feeds.py).
+  memory tests use a tmp SQLite file, feed tests a FakeWeb `fetch` with fixture XML/HTML (tests/test_feeds.py),
+  research tests a FakeApi with PubMed/OpenAlex fixtures (tests/test_research.py).
   tests/conftest.py blanks SUPABASE_DB_URL and SERPER_API_KEY and turns off tracing.
 - New behaviour gets tests in the same style. Run `uv run pytest` and `uv run ruff check` before reporting done.
 - SQL against the real Supabase is checked by scripts the user runs: scripts/try_publish.py (date 2000-01-01),
@@ -99,7 +105,7 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
 - Never run the real agent yourself (browser/Facebook/LLM/Supabase writes): stop after tests pass and give the user
   the command to run.
 - To let them test LLM steps safely, suggest a throwaway setup:
-  `HARCERZ_MEMORY_DB=data/memory-test.db SUPABASE_DB_URL= HARCERZ_OUTBOX_DIR=data/outbox-test uv run harcerz-socjalny --limit 3`
+  `HARCERZ_MEMORY_DB=data/memory-test.db SUPABASE_DB_URL= HARCERZ_OUTBOX_DIR=data/outbox-test uv run harcerz-socjalny --limit 3 -v`
   (empty SUPABASE_DB_URL: the digest lands in the test outbox; seed accounts with
   `HARCERZ_MEMORY_DB=data/memory-test.db SUPABASE_DB_URL= uv run python scripts/import_accounts.py`).
 - One step at a time, short answers, explain the approach before writing a lot of code.
@@ -113,5 +119,5 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
 - Other platforms: add a module in `platforms/` and register it (tests/test_platforms.py runs a contract test on
   every platform); a non-browser source also needs a reader kind in `reader.READERS`. Accounts are stored by the
   platform's account rule (`platforms.account_url`) in `normalize_url`'s form (a site's root keeps its `/`, or sync
-  would change it). Roadmap (web, research, social): docs/plans/platforms-roadmap.md; step 1 (adapters) and step 2
-  (web feeds) are done: docs/plans/platform-adapters.md, docs/plans/web-feeds.md.
+  would change it). Roadmap (web, research, social): docs/plans/platforms-roadmap.md; steps 1 (adapters), 2 (web feeds)
+  and 3 (research) are done: docs/plans/platform-adapters.md, web-feeds.md, research.md. Next: step 4 (web discovery).

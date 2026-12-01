@@ -1,6 +1,7 @@
 """Pipeline tests with a fake reader, triager, writer and publisher: no browser, model, database or tracing."""
 
 import json
+import logging
 from datetime import date
 
 import pytest
@@ -285,3 +286,29 @@ def test_mentions_in_relevant_posts_are_remembered(db, tmp_path):
     run(db, tmp_path, pages)
     with Memory(db) as m:
         assert [r["account_url"] for r in m.recent_mentions("2026-11-01")] == ["https://facebook.com/FundacjaX"]
+
+
+def test_progress_is_logged(db, tmp_path, caplog):
+    pages = {A: [Post(url=f"{A}/posts/pfbid1", text=LONG_A)], B: AccountPage(blocked=True, blocked_reason="login wall")}
+    with caplog.at_level(logging.INFO, logger="harcerz_socjalny"):
+        run(db, tmp_path, pages)
+    lines = [r.getMessage() for r in caplog.records]
+    assert "selected 2 account(s) (limit 50): facebook 2" in lines
+    assert "[1/2] reading Page A (facebook)" in lines and "[1/2] ok: 1 post(s), no model call" in lines
+    assert "[2/2] blocked: login wall" in lines
+    assert "dedupe: 1 post(s) read, 1 new (0 duplicate across accounts)" in lines
+    assert "triage: 1 of 1 item(s) relevant (>= 7)" in lines
+    assert any(line.startswith("publish: supabase (inserted)") for line in lines)
+    assert "remember: 1 item(s) marked as seen, 0 lead(s) for discovery" in lines
+
+
+def test_read_summary_covers_every_reader():
+    from harcerz_socjalny.pipeline import read_summary
+
+    assert read_summary({"posts_extracted": 3, "posts_skipped_seen": 2, "posts_on_page": 9, "scrolls": 1,
+                         "model_called": True}) == "3 post(s), 2 seen skipped, 9 on page, 1 scroll(s), model called"
+    assert read_summary({"posts_extracted": 1, "feed_url": "https://example.org/feed", "feed_discovered": False,
+                         "articles_fetched": 1}) == \
+        "1 post(s), feed https://example.org/feed (cached), 1 article(s) fetched, no model call"
+    assert read_summary({"posts_extracted": 2, "source": "pubmed", "results": 5, "preprints": 1}) == \
+        "2 post(s), pubmed: 5 result(s), 1 preprint(s), no model call"

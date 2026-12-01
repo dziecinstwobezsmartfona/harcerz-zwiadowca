@@ -34,6 +34,13 @@ HARCERZ_WEB_MAX_ARTICLES = int(os.getenv("HARCERZ_WEB_MAX_ARTICLES", "10"))  # n
 HARCERZ_WEB_MAX_AGE_DAYS = int(os.getenv("HARCERZ_WEB_MAX_AGE_DAYS", "14"))  # older feed entries are skipped
 HARCERZ_WEB_MAX_CHARS = int(os.getenv("HARCERZ_WEB_MAX_CHARS", "1500"))  # article text kept per post
 
+# Research (platform "research", research.py): saved searches on PubMed and OpenAlex, no browser and no model
+HARCERZ_RESEARCH_MAX_ITEMS = int(os.getenv("HARCERZ_RESEARCH_MAX_ITEMS", "20"))  # papers per search per run, newest first
+HARCERZ_RESEARCH_MAX_AGE_DAYS = int(os.getenv("HARCERZ_RESEARCH_MAX_AGE_DAYS", "30"))  # how far back a search looks
+HARCERZ_RESEARCH_MAX_CHARS = int(os.getenv("HARCERZ_RESEARCH_MAX_CHARS", "1500"))  # text kept per paper
+NCBI_API_KEY = os.getenv("NCBI_API_KEY") or None  # optional: PubMed allows 10 requests/s with it instead of 3
+OPENALEX_API_KEY = os.getenv("OPENALEX_API_KEY") or None  # required for OpenAlex searches (free: openalex.org/settings/api)
+
 # Weekly account review (review.py): clean-up proposals and discovery of new accounts
 HARCERZ_REVIEW_WINDOW_DAYS = int(os.getenv("HARCERZ_REVIEW_WINDOW_DAYS", "28"))  # how far back the review looks
 HARCERZ_REVIEW_MIN_CHECKS = int(os.getenv("HARCERZ_REVIEW_MIN_CHECKS", "7"))  # checks needed before judging an account

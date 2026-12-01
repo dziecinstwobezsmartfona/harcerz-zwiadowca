@@ -72,12 +72,18 @@ def build_graph(
     min_relevance = config.HARCERZ_MIN_RELEVANCE if min_relevance is None else min_relevance
 
     def select_accounts(state: PipelineState) -> PipelineState:
-        return {"accounts": memory.accounts_due(limit=state["limit"], platforms=list(platforms.names()))}
+        accounts = memory.accounts_due(limit=state["limit"], platforms=list(platforms.names()))
+        by_platform = ", ".join(f"{p} {sum(a['platform'] == p for a in accounts)}" for p in platforms.names()
+                                if any(a["platform"] == p for a in accounts))
+        log.info("selected %d account(s) (limit %d)%s", len(accounts), state["limit"], f": {by_platform}" if accounts else "")
+        return {"accounts": accounts}
 
     def read_accounts(state: PipelineState) -> PipelineState:
         # One account at a time: the browser profile can only be open in one browser
         reads, stats, errors = [], [], []
-        for acc in state["accounts"]:
+        total = len(state["accounts"])
+        for n, acc in enumerate(state["accounts"], 1):
+            log.info("[%d/%d] reading %s (%s)", n, total, acc["name"] or acc["url"], acc["platform"])
             entry = {
                 "account_id": acc["id"],
                 "platform": acc["platform"],
@@ -88,16 +94,18 @@ def build_graph(
             try:
                 result = reader(acc["url"], memory=memory, platform=acc["platform"])
             except Exception as e:  # one broken account must not stop the run
-                log.exception("reading %s failed", acc["url"])
+                log.exception("[%d/%d] reading %s failed", n, total, acc["url"])
                 memory.mark_checked(acc["id"], ok=False)
                 errors.append(f"{acc['url']}: {type(e).__name__}: {e}")
                 stats.append({**entry, "status": "error"})
                 continue
             if result.page.blocked:
+                log.warning("[%d/%d] blocked: %s", n, total, result.page.blocked_reason)
                 memory.mark_checked(acc["id"], ok=False)
                 errors.append(f"{acc['url']}: blocked: {result.page.blocked_reason}")
                 stats.append({**entry, "status": "blocked", **result.stats})
                 continue
+            log.info("[%d/%d] ok: %s", n, total, read_summary(result.stats))
             memory.mark_checked(acc["id"], ok=True)
             reads.append({"account": acc, "posts": result.page.posts})
             stats.append({**entry, "status": "ok", **result.stats})
@@ -109,19 +117,31 @@ def build_graph(
             acc = r["account"]
             fresh = memory.filter_unseen(r["posts"], platform=acc["platform"], author=acc["name"] or acc["url"])
             items += [{**it, "account_url": acc["url"]} for it in fresh]
-        return {"items": drop_cross_duplicates(items)}
+        unique = drop_cross_duplicates(items)
+        read = sum(len(r["posts"]) for r in state["reads"])
+        log.info("dedupe: %d post(s) read, %d new (%d duplicate across accounts)", read, len(unique), len(items) - len(unique))
+        return {"items": unique}
 
     def triage(state: PipelineState) -> PipelineState:
-        return {"items": triager(state["items"]) if state["items"] else []}
+        if not state["items"]:
+            log.info("triage: nothing new, no model call")
+            return {"items": []}
+        items = triager(state["items"])
+        relevant = sum((it.get("relevance") or 0) >= min_relevance for it in items)
+        log.info("triage: %d of %d item(s) relevant (>= %d)", relevant, len(items), min_relevance)
+        return {"items": items}
 
     def digest(state: PipelineState) -> PipelineState:
         relevant = [it for it in state["items"] if (it.get("relevance") or 0) >= min_relevance]
         relevant.sort(key=lambda it: it["relevance"], reverse=True)
         if relevant:
             recent = memory.recent_stories(days=RECENT_STORY_DAYS, before=state["digest_date"])
+            log.info("digest: writing from %d relevant item(s)...", len(relevant))
             result = writer(relevant, recent, state["digest_date"])
+            log.info("digest: %d story(ies): %s", len(result.get("stories") or []), result.get("headline"))
         else:
             stats = state.get("account_stats", [])
+            log.info("digest: no relevant items, a 'no news' digest without a model call")
             result = no_news_digest(
                 state["digest_date"],
                 accounts_selected=len(state.get("accounts", [])),
@@ -139,6 +159,8 @@ def build_graph(
             "account_checks": account_checks(state, min_relevance),
         }
         result = publish_with_fallback(publication, state["run_id"], publisher, outbox)
+        log.info("publish: %s%s%s", result.published_to, f" ({result.outcome})" if result.outcome else "",
+                 f"; outbox flushed: {', '.join(result.flushed)}" if result.flushed else "")
         # Queued counts as published: the digest will reach Supabase on a later run
         return {
             "published": True,
@@ -158,7 +180,8 @@ def build_graph(
         ]
         memory.remember_items(items)  # relevant or not: never analysed again
         # accounts that relevant posts shared or mentioned: leads for discovery (review.py)
-        memory.remember_mentions(state["digest_date"], [it for it in items if (it.get("relevance") or 0) >= min_relevance])
+        leads = memory.remember_mentions(state["digest_date"], [it for it in items if (it.get("relevance") or 0) >= min_relevance])
+        log.info("remember: %d item(s) marked as seen, %d lead(s) for discovery", len(items), leads)
         stories = digest.get("stories") or []
         if published and stories:
             memory.remember_stories(state["digest_date"], stories)
@@ -177,6 +200,27 @@ def build_graph(
     g.add_edge("publish", "remember")
     g.add_edge("remember", END)
     return g.compile()
+
+
+def read_summary(stats: dict[str, Any]) -> str:
+    """One line from a reader's stats, whatever the reader."""
+    parts = [f"{stats.get('posts_extracted', 0)} post(s)"]
+    if stats.get("posts_skipped_seen"):
+        parts.append(f"{stats['posts_skipped_seen']} seen skipped")
+    if stats.get("posts_skipped_old"):
+        parts.append(f"{stats['posts_skipped_old']} old skipped")
+    if "posts_on_page" in stats:
+        parts.append(f"{stats['posts_on_page']} on page, {stats.get('scrolls', 0)} scroll(s)")
+    if stats.get("feed_url"):
+        parts.append(f"feed {stats['feed_url']}{'' if stats.get('feed_discovered') else ' (cached)'}")
+    if stats.get("articles_fetched"):
+        parts.append(f"{stats['articles_fetched']} article(s) fetched")
+    if stats.get("source"):
+        parts.append(f"{stats['source']}: {stats.get('results', 0)} result(s)")
+    if stats.get("preprints"):
+        parts.append(f"{stats['preprints']} preprint(s)")
+    parts.append("model called" if stats.get("model_called") else "no model call")
+    return ", ".join(parts)
 
 
 def account_checks(state: PipelineState, min_relevance: int) -> list[dict[str, Any]]:
@@ -280,6 +324,8 @@ def run_daily(
         trace_url = _trace_url(run_tree)
         run_id = memory.start_run(trace_url)
         accounts_source = sync_accounts(memory, accounts_loader or default_accounts_loader())
+        log.info("run %d for %s: accounts from %s%s", run_id, digest_date, accounts_source,
+                 f", trace {trace_url}" if trace_url else "")
         if run_tree is not None:
             run_tree.add_metadata({"digest_date": digest_date, "run_id": run_id})
         graph = build_graph(
@@ -299,4 +345,5 @@ def run_daily(
         except Exception as e:
             memory.finish_run(run_id, "failed", {"error": f"{type(e).__name__}: {e}"})
             raise
+        log.info("run %d finished", run_id)
         return {"run_id": run_id, **run_stats(state)}
