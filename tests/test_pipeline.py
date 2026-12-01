@@ -161,6 +161,14 @@ def test_recent_stories_reach_the_writer(db, tmp_path):
     assert [s["title"] for s in writer.calls[0]["recent"]] == ["Historia 2026-11-29"]
 
 
+def test_a_later_run_the_same_day_sees_the_days_stories(db, tmp_path):
+    run(db, tmp_path, {A: [Post(url=f"{A}/posts/pfbid1", text=LONG_A)], B: []})
+    writer = FakeWriter()
+    run(db, tmp_path, {A: [], B: [Post(url=f"{B}/posts/pfbid2", text=LONG_B)]}, writer)  # same day, later
+    assert [s["title"] for s in writer.calls[0]["recent"]] == [f"Historia {TODAY.isoformat()}"]
+    assert [it["url"] for it in writer.calls[0]["items"]] == [f"{B}/posts/pfbid2"]  # only what's new since the first run
+
+
 def test_failing_accounts_dont_stop_the_run(db, tmp_path, pub):
     pages = {A: AccountPage(blocked=True, blocked_reason="login wall"), B: RuntimeError("browser crashed")}
     stats = run(db, tmp_path, pages, publisher=pub)

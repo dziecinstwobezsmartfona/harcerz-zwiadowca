@@ -93,7 +93,7 @@ flowchart LR
   number, never by URL, so it cannot make up links.
 - **The digest avoids repeats**: it sees the stories of the last 21 days, and a day without relevant posts publishes
   a short "no news" digest without calling a model, so readers can see the agent ran.
-- **Publishing never loses a digest.** One digest per date (a later run replaces it), one transaction per digest,
+- **Publishing never loses a digest.** One digest per date (a later run adds its posts and stories to it), one transaction per digest,
   and a local outbox that is flushed, oldest first, at the start of the next run. Posts are marked as seen only
   after the digest is published or queued.
 - **People stay in charge.** The agent never changes an account's status; it only proposes additions and removals.

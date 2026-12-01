@@ -277,7 +277,7 @@ w1 = APIRouter(prefix="/v1", dependencies=[Depends(require_write)], responses={4
 
 
 @w1.patch("/items/{item_id}", response_model=Item, summary="Set the verdict on one item",
-          responses={404: {"description": "No such item (its digest may have been replaced: reload it)"}})
+          responses={404: {"description": "No such item"}})
 def review_item(item_id: int, body: ItemReview, store: Store):
     if not store.set_review_status([item_id], body.review_status):
         raise HTTPException(404, "no such item; reload the digest")

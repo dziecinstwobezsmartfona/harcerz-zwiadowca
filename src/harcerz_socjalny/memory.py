@@ -360,13 +360,16 @@ class Memory:
     # ------------------------------------------------------------------ stories
 
     def remember_stories(self, digest_date: str | date, stories: list[dict[str, Any]]) -> None:
-        """Replace the stories stored for a digest date (re-running a day doesn't duplicate them)."""
+        """Add a run's stories to its digest date; titles already stored for that date are skipped
+        (a later run extends the day's digest, see publish.py)."""
         d = str(digest_date)
-        self.db.execute("DELETE FROM stories WHERE digest_date=?", (d,))
-        self.db.executemany(
-            "INSERT INTO stories (digest_date, title, summary) VALUES (?,?,?)",
-            [(d, s["title"], s.get("summary")) for s in stories],
-        )
+        known = {r["title"] for r in self.db.execute("SELECT title FROM stories WHERE digest_date=?", (d,))}
+        rows = []
+        for s in stories:
+            if s["title"] not in known:
+                known.add(s["title"])
+                rows.append((d, s["title"], s.get("summary")))
+        self.db.executemany("INSERT INTO stories (digest_date, title, summary) VALUES (?,?,?)", rows)
         self.db.commit()
 
     def recent_stories(self, days: int = 21, before: str | date | None = None) -> list[dict[str, Any]]:

@@ -2,9 +2,10 @@
 
     uv run python scripts/try_publish.py [--keep]
 
-Steps: insert a digest with news -> a "no news" digest must keep it -> a new digest with news replaces it,
-but an item a reader selected survives. Every publish also stores an account check for a test account,
-and digest items are linked to it.
+Steps: insert a digest with news -> a "no news" digest must keep it -> a later digest with news extends it: its
+item and story are added, the earlier items (also one a reader selected) and story stay, the headline is the new
+one; sending it again changes nothing. Every publish also stores an account check for a test account, and digest
+items are linked to it.
 """
 
 import argparse
@@ -18,16 +19,16 @@ TEST_DATE = "2000-01-01"
 TEST_ACCOUNT = "https://facebook.com/harcerz-socjalny-test-account"
 
 
-def digest(headline: str, urls: list[str], checked_at: str) -> dict:
+def digest(headline: str, urls: list[str], checked_at: str, story: str = "Historia testowa") -> dict:
     return {
         "digest_date": TEST_DATE,
         "headline": headline,
         "summary": "Test publikacji (scripts/try_publish.py) — zażółć gęślą jaźń",
-        "stories": [{"title": "Historia testowa", "summary": "Opis", "urls": urls}] if urls else [],
+        "stories": [{"title": story, "summary": "Opis", "urls": urls}] if urls else [],
         "ideas": [],
         "items": [
             {"platform": "facebook", "account_url": TEST_ACCOUNT, "author": "Test", "url": u, "posted_at": "2000-01-01T08:00:00",
-             "excerpt": "Fragment", "category": "research", "relevance": 9, "story_title": "Historia testowa"}
+             "excerpt": "Fragment", "category": "research", "relevance": 9, "story_title": story}
             for u in urls
         ],
         "stats": {"test": True},
@@ -46,6 +47,11 @@ def show(conn) -> tuple:
     ).fetchone()
     print("   in Supabase:", row)
     return row
+
+
+def story_titles(conn) -> list[str]:
+    stories = conn.execute("SELECT stories FROM digests WHERE digest_date = %s", (TEST_DATE,)).fetchone()[0]
+    return [s["title"] for s in stories]
 
 
 def checks(conn) -> int:
@@ -86,9 +92,18 @@ def main() -> None:
 
         conn.execute("UPDATE digest_items SET review_status = 'selected', reviewed_at = now() WHERE url = %s",
                      ("https://example.com/1",))
-        print("3. new digest with news:", publish(digest("Drugi", ["https://example.com/3"], "2000-01-01T10:00:00+00:00")))
-        assert show(conn) == ("Drugi", 2), "the selected item stays next to the new one"
+        later = digest("Drugi", ["https://example.com/3", "https://example.com/2"], "2000-01-01T10:00:00+00:00",
+                       story="Historia druga")
+        print("3. later digest with news:", publish(later))
+        assert show(conn) == ("Drugi", 3), "earlier items stay (also the selected one), the new one is added, /2 once"
+        assert story_titles(conn) == ["Historia druga", "Historia testowa"], "the new story first, the earlier one stays"
         assert checks(conn) == 3
+        ids = [r[0] for r in conn.execute("SELECT i.id FROM digest_items i JOIN digests d ON d.id = i.digest_id "
+                                          "WHERE d.digest_date = %s ORDER BY i.id", (TEST_DATE,))]
+        print("   sending it again (outbox resend):", publish(later))
+        assert show(conn) == ("Drugi", 3) and story_titles(conn) == ["Historia druga", "Historia testowa"]
+        assert [r[0] for r in conn.execute("SELECT i.id FROM digest_items i JOIN digests d ON d.id = i.digest_id "
+                                           "WHERE d.digest_date = %s ORDER BY i.id", (TEST_DATE,))] == ids, "ids stay"
 
         if not args.keep:
             cleanup(conn)

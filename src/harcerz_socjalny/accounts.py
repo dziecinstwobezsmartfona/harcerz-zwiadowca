@@ -159,7 +159,7 @@ class PostgresAccountStore:
 
     def set_review_status(self, item_ids: list[int], status: str) -> list[int]:
         """Record a reader's verdict on digest items. reviewed_at is set, or cleared when going back to 'pending'.
-        Returns the ids that exist (a replaced digest gives its pending items new ids)."""
+        Returns the ids that exist."""
         if status not in REVIEW_STATUSES:
             raise ValueError(f"unknown review status {status!r}, expected one of {REVIEW_STATUSES}")
         if not item_ids:

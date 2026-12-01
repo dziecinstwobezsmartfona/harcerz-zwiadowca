@@ -220,7 +220,7 @@ class BulkReview(BaseModel):
 
 
 class BulkReviewResult(BaseModel):
-    """Items that no longer exist (a digest replaced the same day re-creates its pending items) are in `missing`."""
+    """Items that don't exist (e.g. a wrong id) are in `missing`."""
 
     updated: list[int]
     missing: list[int]

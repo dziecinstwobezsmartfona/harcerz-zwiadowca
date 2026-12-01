@@ -84,11 +84,11 @@ def test_accounts_due_puts_never_checked_first(mem):
     assert [acc["id"] for acc in mem.accounts_due()] == [b, a]
 
 
-def test_stories_replace_per_day(mem):
+def test_a_later_run_adds_to_the_days_stories(mem):
     today = date.today().isoformat()
     mem.remember_stories(today, [{"title": "A"}, {"title": "B"}])
-    mem.remember_stories(today, [{"title": "C"}])
-    assert [s["title"] for s in mem.recent_stories()] == ["C"]
+    mem.remember_stories(today, [{"title": "C"}, {"title": "A"}])  # A is already stored for today
+    assert sorted(s["title"] for s in mem.recent_stories()) == ["A", "B", "C"]
 
 
 def test_runs_log(mem):

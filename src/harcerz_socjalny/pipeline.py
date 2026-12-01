@@ -13,7 +13,7 @@ the posts are simply read again the next day.
 
 import logging
 from collections.abc import Callable
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -51,7 +51,7 @@ class PipelineState(TypedDict, total=False):
     digest: dict[str, Any] | None
     published: bool
     published_to: str | None  # "supabase" or "outbox:<path>"
-    publish_outcome: str | None  # inserted / replaced / kept_existing, None when queued
+    publish_outcome: str | None  # inserted / extended / kept_existing, None when queued
     outbox_flushed: list[str]  # queued digests from earlier runs sent during this run
     publish_errors: list[str]
 
@@ -135,7 +135,9 @@ def build_graph(
         relevant = [it for it in state["items"] if (it.get("relevance") or 0) >= min_relevance]
         relevant.sort(key=lambda it: it["relevance"], reverse=True)
         if relevant:
-            recent = memory.recent_stories(days=RECENT_STORY_DAYS, before=state["digest_date"])
+            # including today's: a later run extends the day's digest and must not repeat its stories
+            tomorrow = (date.fromisoformat(state["digest_date"]) + timedelta(days=1)).isoformat()
+            recent = memory.recent_stories(days=RECENT_STORY_DAYS, before=tomorrow)
             log.info("digest: writing from %d relevant item(s)...", len(relevant))
             result = writer(relevant, recent, state["digest_date"])
             log.info("digest: %d story(ies): %s", len(result.get("stories") or []), result.get("headline"))

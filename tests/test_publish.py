@@ -158,3 +158,14 @@ def test_check_rows_clean_values_and_skip_incomplete():
 
 def test_old_outbox_files_have_no_checks():
     assert check_rows(publication()) == []
+
+
+def test_a_later_run_puts_its_stories_first_and_skips_titles_already_there():
+    from harcerz_socjalny.publish import merge_by_title
+
+    old = [{"title": "Rano", "summary": "1"}, {"title": "Wspólna", "summary": "stara"}]
+    new = [{"title": "Wieczór"}, {"title": "Wspólna", "summary": "nowa"}, {"title": "Wieczór"}]
+    assert merge_by_title(new, old) == [{"title": "Wieczór"}, {"title": "Rano", "summary": "1"},
+                                        {"title": "Wspólna", "summary": "stara"}]
+    assert merge_by_title(old, old) == old  # the same digest sent twice (outbox) adds nothing
+    assert merge_by_title(new, []) == [{"title": "Wieczór"}, {"title": "Wspólna", "summary": "nowa"}]

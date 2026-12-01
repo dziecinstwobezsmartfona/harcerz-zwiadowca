@@ -3,9 +3,11 @@
 If Supabase can't be reached, the digest is written to the outbox (one JSON file per run) and sent
 on a later run, oldest first. A queued digest counts as published: it will reach readers, just later.
 
-One digest per day (digests.digest_date is unique). A second run on the same day replaces the digest,
-unless it has no news: a "no news" digest never replaces one that already exists. Items a reader already
-selected or rejected survive a replacement. The run's account checks are always stored (account_checks).
+One digest per day (digests.digest_date is unique). A later run on the same day extends it: its items are added
+(a URL already in the digest is skipped), its stories and ideas go first (titles already there are skipped), and the
+headline, summary, stats and trace link become the latest run's. Nothing is deleted, so item ids stay stable and
+sending the same digest twice (outbox) changes nothing. A "no news" digest never touches one that already exists.
+The run's account checks are always stored (account_checks).
 """
 
 import json
@@ -20,7 +22,7 @@ from langsmith import traceable
 
 log = logging.getLogger(__name__)
 
-Outcome = Literal["inserted", "replaced", "kept_existing"]
+Outcome = Literal["inserted", "extended", "kept_existing"]
 Publisher = Callable[[dict[str, Any]], Outcome]  # takes a publication, raises if it couldn't publish
 
 DIGEST_FIELDS = ("digest_date", "headline", "summary", "stories", "ideas", "stats", "langsmith_trace_url")
@@ -60,6 +62,17 @@ def digest_row(publication: dict[str, Any]) -> dict[str, Any]:
     row["ideas"] = json.dumps(publication.get("ideas") or [], ensure_ascii=False)
     row["stats"] = json.dumps(publication.get("stats") or {}, ensure_ascii=False, default=str)
     return row
+
+
+def merge_by_title(new: list[dict[str, Any]], old: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The new run's stories (or ideas) first, then the ones already in the digest; a title already there is skipped,
+    so the items grouped under it keep their story and a resent digest adds nothing."""
+    old_titles = {o.get("title") for o in old}
+    added = []
+    for n in new:
+        if n.get("title") not in old_titles and n.get("title") not in {a.get("title") for a in added}:
+            added.append(n)
+    return added + list(old)
 
 
 def item_rows(publication: dict[str, Any]) -> list[dict[str, Any]]:
@@ -129,12 +142,17 @@ class SupabasePublisher:
                     """,
                     checks,
                 )
-            cur.execute("SELECT id FROM digests WHERE digest_date = %(digest_date)s FOR UPDATE", row)
+            cur.execute("SELECT id, stories, ideas FROM digests WHERE digest_date = %(digest_date)s FOR UPDATE", row)
             existing = cur.fetchone()
             if existing and not has_news(publication):
                 return "kept_existing"
             if existing:
-                digest_id = existing[0]
+                digest_id, old_stories, old_ideas = existing
+                merged = {
+                    "stories": json.dumps(merge_by_title(publication.get("stories") or [], old_stories or []),
+                                          ensure_ascii=False),
+                    "ideas": json.dumps(merge_by_title(publication.get("ideas") or [], old_ideas or []), ensure_ascii=False),
+                }
                 cur.execute(
                     """
                     UPDATE digests SET headline = %(headline)s, summary = %(summary)s,
@@ -142,10 +160,9 @@ class SupabasePublisher:
                         langsmith_trace_url = %(langsmith_trace_url)s, updated_at = now()
                     WHERE id = %(id)s
                     """,
-                    {**row, "id": digest_id},
+                    {**row, **merged, "id": digest_id},
                 )
-                # Items a reader already selected or rejected stay: their verdict is the feedback
-                cur.execute("DELETE FROM digest_items WHERE digest_id = %s AND review_status = 'pending'", (digest_id,))
+                # nothing is deleted: the day's earlier items stay next to the new ones (same URL: skipped below)
             else:
                 cur.execute(
                     """
@@ -171,7 +188,7 @@ class SupabasePublisher:
                     """,
                     items,
                 )
-        return "replaced" if existing else "inserted"
+        return "extended" if existing else "inserted"
 
 
 class Outbox:

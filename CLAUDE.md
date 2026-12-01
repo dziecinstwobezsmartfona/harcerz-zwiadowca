@@ -60,8 +60,9 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
 - Supabase is the source of truth for accounts; the local copy is synced at the start of each run
   (without SUPABASE_DB_URL the local copy is used as it is: seed it once with scripts/import_accounts.py).
 - Every finished run publishes a digest, also with 0 new posts or all accounts failed. A "no news" digest needs no
-  model call and never replaces an existing digest for that date; otherwise a later run replaces the day's digest,
-  keeping items that already have a reader verdict.
+  model call and never touches an existing digest for that date; otherwise a later run extends the day's digest
+  (one per date): its items are added (same URL skipped), its stories and ideas go first (same title skipped), headline,
+  summary and stats become the latest run's; nothing is deleted, so item ids are stable and an outbox resend is a no-op.
 - Posts are remembered only after publish (a crash loses nothing). A digest queued in the outbox counts as published;
   each run flushes the outbox first, oldest first. `published_on` is set only for posts that made it into the digest.
 - Only posts with relevance >= HARCERZ_MIN_RELEVANCE (8) reach the digest; the digest avoids stories of the last 21 days.
