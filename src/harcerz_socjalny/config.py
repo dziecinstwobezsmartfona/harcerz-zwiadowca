@@ -27,7 +27,7 @@ HARCERZ_OUTBOX_DIR = _path("HARCERZ_OUTBOX_DIR", "data/outbox")  # digests waiti
 SUPABASE_DB_URL = os.getenv("SUPABASE_DB_URL") or None  # session pooler connection string
 HARCERZ_MAX_ACCOUNTS = int(os.getenv("HARCERZ_MAX_ACCOUNTS", "50"))
 HARCERZ_FOCUS_FILE = _path("HARCERZ_FOCUS_FILE", "config/focus.md")
-HARCERZ_MIN_RELEVANCE = int(os.getenv("HARCERZ_MIN_RELEVANCE", "7"))  # posts below this score stay out of the digest
+HARCERZ_MIN_RELEVANCE = int(os.getenv("HARCERZ_MIN_RELEVANCE", "8"))  # posts below this score stay out of the digest
 
 # Websites (platform "web", feeds.py): RSS/Atom feeds, no browser and no model
 HARCERZ_WEB_MAX_ARTICLES = int(os.getenv("HARCERZ_WEB_MAX_ARTICLES", "10"))  # new articles per site per run, newest first
