@@ -1,7 +1,7 @@
 """Check the API store SQL (api_store.py and the new writes in accounts.py) end to end, then delete the test rows.
 
     uv run python scripts/try_api.py [--keep] [--store-url URL]
-    uv run python scripts/try_api.py --seed-only     # only the test rows, e.g. to curl a local `uv run harcerz-api`
+    uv run python scripts/try_api.py --seed-only     # only the test rows (plus two demo proposals) for the admin panel
     uv run python scripts/try_api.py --cleanup       # only delete the test rows
 
 Set-up (with SUPABASE_DB_URL, the owner): a test account and a test digest dated 2000-01-01 with three items.
@@ -14,12 +14,17 @@ The store connects with --store-url, by default HARCERZ_API_DB_URL (the restrict
 sql/api_role.sql), which falls back to SUPABASE_DB_URL. When that is not the owner URL, it also checks the role's
 limits: every write the API doesn't need must fail, and the role's statement_timeout is set.
 Set-up and clean-up always use SUPABASE_DB_URL.
+
+--seed-only also adds two pending demo proposals for trying the DBS admin panel: an 'add' proposal for a second,
+'candidate' test account and a 'remove' proposal for the paused one. Accepting the 'add' proposal makes that fake
+account active, and a scheduled agent run would then try to read it: run --cleanup soon after testing.
 """
 
 import argparse
 from datetime import UTC, date, datetime, timedelta
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from harcerz_socjalny import config
 from harcerz_socjalny.accounts import PendingProposalError
@@ -29,6 +34,7 @@ from harcerz_socjalny.publish import SupabasePublisher
 TEST_DATE = date(2000, 1, 1)
 PREFIX = "https://facebook.com/harcerz-socjalny-test-api"
 ACCOUNT = PREFIX + "-account"
+CANDIDATE = PREFIX + "-candidate"
 POSTS = [f"https://facebook.com/harcerz-socjalny-test-api-account/posts/{n}" for n in (1, 2, 3)]
 
 
@@ -71,6 +77,41 @@ def seed(conn) -> tuple[int, int, list[int]]:
     return account_id, digest_id, item_ids
 
 
+def seed_demo_proposals(conn, account_id: int) -> None:
+    """Two pending proposals shaped like the agent's (review.discovery_record() and the clean-up evidence)."""
+    today = date.today()
+    discovery = {
+        "checked_on": today.isoformat(),
+        "score": 3.5,
+        "found_via": {"mentions": 2, "selected_mentions": 1, "mentioned_in": [f"facebook:{POSTS[0]}"],
+                      "search_queries": ["test api: dzieci i smartfony"]},
+        "check": {
+            "verdict": "candidate", "posts": 12, "relevant_posts": 2, "max_relevance": 9,
+            "latest_post": f"{today - timedelta(days=2)}T10:00:00+00:00",
+            "examples": [
+                {"url": f"{CANDIDATE}/posts/1", "relevance": 9, "reason": "Test: badanie o smartfonach w szkołach",
+                 "excerpt": "Fragment testowego posta numer 1 (scripts/try_api.py)."},
+                {"url": f"{CANDIDATE}/posts/2", "relevance": 7, "reason": "Test: apel rodziców",
+                 "excerpt": "Fragment testowego posta numer 2 (scripts/try_api.py)."},
+            ],
+        },
+    }
+    candidate_id = conn.execute(
+        "INSERT INTO accounts (platform, url, name, status, source, discovery) "
+        "VALUES ('facebook', %s, 'Test API kandydat', 'candidate', 'discovered', %s) RETURNING id",
+        (CANDIDATE, Jsonb(discovery)),
+    ).fetchone()[0]
+    conn.execute("INSERT INTO account_proposals (account_id, kind, reason, evidence) VALUES (%s, 'add', 'discovered', %s)",
+                 (candidate_id, Jsonb(discovery)))
+    evidence = {"checks": 20, "ok_checks": 19, "ok_rate": 0.95, "failed_in_a_row": 0, "new_posts": 40, "relevant_posts": 6,
+                "digest_items": 6, "selected": 0, "rejected": 6, "last_checked_at": f"{today - timedelta(days=1)}T08:00:00+00:00",
+                "window_days": config.HARCERZ_REVIEW_WINDOW_DAYS,
+                "since": (today - timedelta(days=config.HARCERZ_REVIEW_WINDOW_DAYS)).isoformat()}
+    conn.execute("INSERT INTO account_proposals (account_id, kind, reason, evidence) VALUES (%s, 'remove', 'not_selected', %s)",
+                 (account_id, Jsonb(evidence)))
+    print(f"   demo proposals: add for account {candidate_id} (candidate), remove for account {account_id}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--keep", action="store_true", help="leave the test rows in Supabase")
@@ -92,6 +133,7 @@ def main() -> None:
         print(f"0. set-up: account {account_id} (paused), digest {digest_id} ({TEST_DATE}), items {item_ids}",
               "| store:", "restricted role" if restricted else "owner")
         if args.seed_only:
+            seed_demo_proposals(owner, account_id)
             print("left in Supabase; delete with --cleanup")
             return
         try:
