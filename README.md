@@ -1,6 +1,6 @@
 # harcerz-socjalny
 
-[![CI](https://github.com/strixaestas/harcerz-socjalny/actions/workflows/ci.yml/badge.svg)](https://github.com/strixaestas/harcerz-socjalny/actions/workflows/ci.yml)
+[![CI](https://github.com/dziecinstwobezsmartfona/harcerz-socjalny/actions/workflows/ci.yml/badge.svg)](https://github.com/dziecinstwobezsmartfona/harcerz-socjalny/actions/workflows/ci.yml)
 
 A local AI agent for the Polish NGO **Dzieciństwo Bez Smartfona** ("Smartphone-Free Childhood").
 Once a day it reads the social media accounts the foundation follows (Facebook for now), keeps only posts it has
