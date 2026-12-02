@@ -1,4 +1,4 @@
--- harcerz-socjalny: tables the agent publishes its daily results to.
+-- harcerz-zwiadowca: tables the agent publishes its daily results to.
 -- Safe to run more than once (everything uses "if not exists").
 
 -- One row per day: the digest the agent wrote.
@@ -88,9 +88,9 @@ create table if not exists public.account_proposals (
 create unique index if not exists account_proposals_one_pending_idx
     on public.account_proposals (account_id, kind) where status = 'pending';
 
-comment on table public.digests           is 'Daily social media digests written by the harcerz-socjalny agent';
+comment on table public.digests           is 'Daily social media digests written by the harcerz-zwiadowca agent';
 comment on table public.digest_items      is 'Social media posts referenced by each daily digest';
-comment on table public.accounts          is 'Social media accounts watched by the harcerz-socjalny agent';
+comment on table public.accounts          is 'Social media accounts watched by the harcerz-zwiadowca agent';
 comment on table public.account_checks    is 'Per-account results of each daily run';
 comment on table public.account_proposals is 'Accounts the agent proposes to add or remove, waiting for a human decision';
 

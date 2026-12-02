@@ -12,11 +12,11 @@ import argparse
 
 import psycopg
 
-from harcerz_socjalny import config
-from harcerz_socjalny.publish import SupabasePublisher
+from harcerz_zwiadowca import config
+from harcerz_zwiadowca.publish import SupabasePublisher
 
 TEST_DATE = "2000-01-01"
-TEST_ACCOUNT = "https://facebook.com/harcerz-socjalny-test-account"
+TEST_ACCOUNT = "https://facebook.com/harcerz-zwiadowca-test-account"
 
 
 def digest(headline: str, urls: list[str], checked_at: str, story: str = "Historia testowa") -> dict:

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]  # src/harcerz_socjalny/config.py -> project root
+PROJECT_ROOT = Path(__file__).resolve().parents[2]  # src/harcerz_zwiadowca/config.py -> project root
 load_dotenv(PROJECT_ROOT / ".env")
 
 

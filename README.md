@@ -1,6 +1,6 @@
-# harcerz-socjalny
+# Harcerz Zwiadowca (harcerz-zwiadowca)
 
-[![CI](https://github.com/dziecinstwobezsmartfona/harcerz-socjalny/actions/workflows/ci.yml/badge.svg)](https://github.com/dziecinstwobezsmartfona/harcerz-socjalny/actions/workflows/ci.yml)
+[![CI](https://github.com/dziecinstwobezsmartfona/harcerz-zwiadowca/actions/workflows/ci.yml/badge.svg)](https://github.com/dziecinstwobezsmartfona/harcerz-zwiadowca/actions/workflows/ci.yml)
 
 A local AI agent for the Polish NGO **Dzieciństwo Bez Smartfona** ("Smartphone-Free Childhood").
 Once a day it reads the accounts the foundation follows (Facebook pages, blogs and websites through their
@@ -21,7 +21,7 @@ flowchart LR
     timer["systemd user timers"] --> agent
 
     subgraph local["Local machine"]
-        agent["harcerz-socjalny<br/>LangGraph pipeline"]
+        agent["harcerz-zwiadowca<br/>LangGraph pipeline"]
         browser["Playwright + Chromium<br/>agent's own logged-in profile"]
         memory[("SQLite memory<br/>seen posts, stories, runs")]
         outbox[["outbox<br/>digests waiting to publish"]]
@@ -42,7 +42,7 @@ flowchart LR
 
 ### The daily run
 
-`uv run harcerz-socjalny` runs a linear LangGraph graph ([pipeline.py](src/harcerz_socjalny/pipeline.py)):
+`uv run harcerz-zwiadowca` runs a linear LangGraph graph ([pipeline.py](src/harcerz_zwiadowca/pipeline.py)):
 
 ```mermaid
 flowchart LR
@@ -56,7 +56,7 @@ flowchart LR
 
 ### The account review
 
-`uv run harcerz-socjalny --review-accounts` (weekly, for example) suggests changes to the list of accounts.
+`uv run harcerz-zwiadowca --review-accounts` (weekly, for example) suggests changes to the list of accounts.
 It only writes proposals; a person accepts or dismisses them.
 
 ```mermaid
@@ -75,8 +75,8 @@ flowchart LR
 
 - **Few tokens per post.** Each post is snapshotted separately from the page's accessibility tree, scrolling stops
   once already-seen posts appear, interface clutter is stripped
-  ([snapshot_filter.py](src/harcerz_socjalny/snapshot_filter.py)), and only unseen posts reach the small model.
-- **Websites cost no model call.** A site is read through its RSS/Atom feed ([feeds.py](src/harcerz_socjalny/feeds.py)):
+  ([snapshot_filter.py](src/harcerz_zwiadowca/snapshot_filter.py)), and only unseen posts reach the small model.
+- **Websites cost no model call.** A site is read through its RSS/Atom feed ([feeds.py](src/harcerz_zwiadowca/feeds.py)):
   the feed's full text when it has it, otherwise the article's main text (trafilatura, only where robots.txt allows),
   capped at 1500 characters. A site without a feed is read from its listing page: the small model picks the article
   links (by number, so it can't invent any). Links shared in relevant posts are leads for discovering new sites
@@ -84,7 +84,7 @@ flowchart LR
   of site it is (blogs, newsletters, organisations, research, public institutions and specialised media pass;
   general news, aggregators and shops don't).
 - **Research through APIs, not journal websites.** An account is a saved search: a PubMed or OpenAlex search URL
-  (a journal is an OpenAlex ISSN filter) ([research.py](src/harcerz_socjalny/research.py)). Each paper becomes one
+  (a journal is an OpenAlex ISSN filter) ([research.py](src/harcerz_zwiadowca/research.py)). Each paper becomes one
   post keyed by its DOI, so the same paper found twice, or shared on Facebook, is processed once. The journal is shown
   as the author, the abstract's conclusions and results come first, and preprints are marked as not peer reviewed.
 - **Each post is processed once**, keyed by its normalized URL and a hash of its text (Facebook sometimes shows the
@@ -107,7 +107,7 @@ Serper, systemd timers, pytest, ruff, GitHub Actions.
 ## Project layout
 
 ```
-src/harcerz_socjalny/
+src/harcerz_zwiadowca/
   pipeline.py         daily run (LangGraph graph)
   platforms/          one module per platform (hosts, account URLs, post links, browser settings) + registry
   browser.py          Playwright: open an account, snapshot unseen posts (the site's settings come from platforms/)
@@ -148,11 +148,11 @@ tests/                pytest suite (no browser, LLM or network)
 ## Usage
 
 ```bash
-uv run harcerz-socjalny                       # daily run
-uv run harcerz-socjalny --limit 3             # read at most 3 accounts
-uv run harcerz-socjalny -v                    # log progress to stdout (-vv: also HTTP requests and other library logs)
-uv run harcerz-socjalny --review-accounts     # clean-up + discovery proposals
-uv run harcerz-socjalny --review-accounts --no-discovery --dry-run
+uv run harcerz-zwiadowca                       # daily run
+uv run harcerz-zwiadowca --limit 3             # read at most 3 accounts
+uv run harcerz-zwiadowca -v                    # log progress to stdout (-vv: also HTTP requests and other library logs)
+uv run harcerz-zwiadowca --review-accounts     # clean-up + discovery proposals
+uv run harcerz-zwiadowca --review-accounts --no-discovery --dry-run
 
 uv run python scripts/accounts.py proposals   # list open proposals
 uv run python scripts/accounts.py accept <id> # or: dismiss <id>
@@ -173,7 +173,7 @@ sites without a feed from their listing page) and `HARCERZ_DISCOVERY_MAX_WEB_CAN
 To try it without touching the real memory or Supabase, point it at a throwaway database and outbox:
 
 ```bash
-HARCERZ_MEMORY_DB=data/memory-test.db SUPABASE_DB_URL= HARCERZ_OUTBOX_DIR=data/outbox-test uv run harcerz-socjalny --limit 3 -v
+HARCERZ_MEMORY_DB=data/memory-test.db SUPABASE_DB_URL= HARCERZ_OUTBOX_DIR=data/outbox-test uv run harcerz-zwiadowca --limit 3 -v
 ```
 
 ## Scheduling (Linux)
@@ -211,7 +211,7 @@ every push.
 
 - Facebook, websites (RSS/Atom feed, or their listing page), and PubMed / OpenAlex searches so far (abstracts only; a preprint and
   its later published version count as two papers). A site whose listing page needs JavaScript (no links in the HTML) is reported as a failed check. A new
-  platform is a module in `src/harcerz_socjalny/platforms/` plus, if it isn't read in the browser, a reader in
+  platform is a module in `src/harcerz_zwiadowca/platforms/` plus, if it isn't read in the browser, a reader in
   `reader.py`. Research searches are not proposed by discovery.
 - It reads Facebook's page through the accessibility tree, so a big change to Facebook's interface can break the
   browser step (the extraction step reports a blocked or empty page rather than inventing posts).

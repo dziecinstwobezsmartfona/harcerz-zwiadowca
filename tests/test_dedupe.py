@@ -1,4 +1,4 @@
-from harcerz_socjalny.dedupe import content_hash, normalize_url
+from harcerz_zwiadowca.dedupe import content_hash, normalize_url
 
 
 def test_facebook_tracking_params_removed():
@@ -44,7 +44,7 @@ def test_content_hash_skips_short_texts():
 
 
 def test_drop_cross_duplicates_by_key_and_hash():
-    from harcerz_socjalny.dedupe import drop_cross_duplicates
+    from harcerz_zwiadowca.dedupe import drop_cross_duplicates
 
     items = [
         {"item_key": "a", "content_hash": "h1"},
@@ -56,6 +56,6 @@ def test_drop_cross_duplicates_by_key_and_hash():
 
 
 def test_account_key_ignores_case():
-    from harcerz_socjalny.dedupe import account_key
+    from harcerz_zwiadowca.dedupe import account_key
 
     assert account_key("https://facebook.com/FundacjaICO") == account_key("https://facebook.com/fundacjaico")

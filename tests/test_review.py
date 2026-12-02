@@ -2,10 +2,10 @@
 
 from datetime import date, datetime
 
-from harcerz_socjalny.memory import Memory
-from harcerz_socjalny.models import AccountPage, Post, SiteProfile
-from harcerz_socjalny.reader import ReadResult
-from harcerz_socjalny.review import (
+from harcerz_zwiadowca.memory import Memory
+from harcerz_zwiadowca.models import AccountPage, Post, SiteProfile
+from harcerz_zwiadowca.reader import ReadResult
+from harcerz_zwiadowca.review import (
     ReviewSettings,
     known_accounts,
     removal_proposals,
@@ -139,7 +139,7 @@ def review(tmp_path, store, linked_site=False, **kw):
 
 
 def test_review_proposes_removals_and_candidates(tmp_path, monkeypatch):
-    import harcerz_socjalny.review as review_module
+    import harcerz_zwiadowca.review as review_module
 
     monkeypatch.setattr(review_module, "ReviewSettings", lambda: S)
     accounts = [acc(1), acc(2)]
@@ -230,7 +230,7 @@ def test_a_site_of_the_wrong_kind_is_screened_out_without_triage(tmp_path):
 
 
 def test_web_search_finds_sites_within_their_own_budget(tmp_path, monkeypatch):
-    import harcerz_socjalny.review as review_module
+    import harcerz_zwiadowca.review as review_module
 
     settings = ReviewSettings(window_days=28, min_checks=3, min_reviewed=2, max_failures=3, max_candidates=5,
                               max_web_candidates=2, min_relevance=8)

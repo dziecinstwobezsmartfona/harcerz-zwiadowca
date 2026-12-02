@@ -1,4 +1,4 @@
-# The harcerz-api image (src/harcerz_socjalny/api.py), deployed on Railway. Only the API runs in a container:
+# The harcerz-api image (src/harcerz_zwiadowca/api.py), deployed on Railway. Only the API runs in a container:
 # the agent needs a logged-in browser profile and runs locally (systemd timers).
 #
 #   docker build -t harcerz-api .

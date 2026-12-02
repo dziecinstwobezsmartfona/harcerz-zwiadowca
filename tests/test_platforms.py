@@ -1,8 +1,8 @@
 import pytest
 
-from harcerz_socjalny import platforms, reader
-from harcerz_socjalny.dedupe import normalize_url
-from harcerz_socjalny.platforms.facebook import account_url_from_link as acc
+from harcerz_zwiadowca import platforms, reader
+from harcerz_zwiadowca.dedupe import normalize_url
+from harcerz_zwiadowca.platforms.facebook import account_url_from_link as acc
 
 # ---------------------------------------------------------------- registry
 
@@ -76,7 +76,7 @@ def test_read_account_rejects_unknown_platforms_and_reader_kinds(monkeypatch):
 
 
 def test_review_searches_platforms_that_say_what_to_look_for():
-    from harcerz_socjalny.review import searchable_platforms
+    from harcerz_zwiadowca.review import searchable_platforms
 
     assert searchable_platforms() == ["facebook", "web"]
     assert platforms.get("web").search_filter is None  # web hits go through its account rule instead

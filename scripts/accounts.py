@@ -12,8 +12,8 @@
 import argparse
 import json
 
-from harcerz_socjalny import config, platforms
-from harcerz_socjalny.accounts import ACCOUNT_STATUSES, REVIEW_STATUSES, PostgresAccountStore
+from harcerz_zwiadowca import config, platforms
+from harcerz_zwiadowca.accounts import ACCOUNT_STATUSES, REVIEW_STATUSES, PostgresAccountStore
 
 
 def show_proposal(p: dict) -> None:

@@ -1,5 +1,5 @@
 [project]
-name = "harcerz-socjalny"
+name = "harcerz-zwiadowca"
 version = "0.1.0"
 description = "Local AI agent that reads tracked social media accounts and publishes a daily digest for the NGO Dzieciństwo Bez Smartfona"
 readme = "README.md"
@@ -15,8 +15,8 @@ dependencies = [
 ]
 
 [project.scripts]
-harcerz-socjalny = "harcerz_socjalny:main"
-harcerz-api = "harcerz_socjalny.api:main"
+harcerz-zwiadowca = "harcerz_zwiadowca:main"
+harcerz-api = "harcerz_zwiadowca.api:main"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]

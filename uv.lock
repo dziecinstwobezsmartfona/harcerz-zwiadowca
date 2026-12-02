@@ -343,7 +343,7 @@ wheels = [
 ]
 
 [[package]]
-name = "harcerz-socjalny"
+name = "harcerz-zwiadowca"
 version = "0.1.0"
 source = { editable = "." }
 default-groups = ["agent", "api", "dev"]

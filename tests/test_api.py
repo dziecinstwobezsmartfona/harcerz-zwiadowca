@@ -6,10 +6,10 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from harcerz_socjalny import config, platforms
-from harcerz_socjalny.accounts import DECISIONS, PendingProposalError
-from harcerz_socjalny.api import Client, create_app, decode_cursor, encode_cursor, parse_tokens
-from harcerz_socjalny.api_store import _page
+from harcerz_zwiadowca import config, platforms
+from harcerz_zwiadowca.accounts import DECISIONS, PendingProposalError
+from harcerz_zwiadowca.api import Client, create_app, decode_cursor, encode_cursor, parse_tokens
+from harcerz_zwiadowca.api_store import _page
 
 RW, RO = "rw-token-0123456789abcdef", "ro-token-0123456789abcdef"
 TOKENS = {RW: Client("dbs-strona", "rw"), RO: Client("articles-agent", "ro")}
@@ -300,7 +300,7 @@ def test_proposals_carry_account_and_outcome(api, store):
 
 
 def test_actor_is_logged_not_required(api, caplog):
-    caplog.set_level("INFO", logger="harcerz_socjalny.api")
+    caplog.set_level("INFO", logger="harcerz_zwiadowca.api")
     api.get("/v1/summary", headers={"Authorization": f"Bearer {RW}", "X-Actor": "redaktor@example.org"})
     assert any("client=dbs-strona actor=redaktor@example.org" in r.getMessage() for r in caplog.records)
     assert not any(RW in r.getMessage() for r in caplog.records), "tokens never reach the log"

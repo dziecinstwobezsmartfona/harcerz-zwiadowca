@@ -5,7 +5,7 @@ import json
 import pytest
 from langsmith import tracing_context
 
-from harcerz_socjalny.publish import (
+from harcerz_zwiadowca.publish import (
     Outbox,
     PublishError,
     SupabasePublisher,
@@ -161,7 +161,7 @@ def test_old_outbox_files_have_no_checks():
 
 
 def test_a_later_run_puts_its_stories_first_and_skips_titles_already_there():
-    from harcerz_socjalny.publish import merge_by_title
+    from harcerz_zwiadowca.publish import merge_by_title
 
     old = [{"title": "Rano", "summary": "1"}, {"title": "Wspólna", "summary": "stara"}]
     new = [{"title": "Wieczór"}, {"title": "Wspólna", "summary": "nowa"}, {"title": "Wieczór"}]

@@ -2,8 +2,8 @@ from datetime import date
 
 import pytest
 
-from harcerz_socjalny.memory import Memory
-from harcerz_socjalny.models import Post
+from harcerz_zwiadowca.memory import Memory
+from harcerz_zwiadowca.models import Post
 
 LONG = "Nowe badanie pokazuje, że smartfony w sypialni skracają sen dzieci średnio o czterdzieści minut."
 

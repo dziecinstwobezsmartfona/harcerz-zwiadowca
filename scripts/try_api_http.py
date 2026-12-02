@@ -26,9 +26,9 @@ import httpx
 import psycopg
 from try_api import ACCOUNT, PREFIX, TEST_DATE, cleanup, seed  # scripts/ is on sys.path when run as a script
 
-from harcerz_socjalny import config
-from harcerz_socjalny.api import parse_tokens
-from harcerz_socjalny.api_store import PostgresApiStore
+from harcerz_zwiadowca import config
+from harcerz_zwiadowca.api import parse_tokens
+from harcerz_zwiadowca.api_store import PostgresApiStore
 
 ADDED = PREFIX + "-http-added"
 

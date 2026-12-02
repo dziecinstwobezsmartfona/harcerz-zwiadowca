@@ -34,7 +34,7 @@ from .platforms.research import source_of
 
 Fetch = Callable[[str], httpx.Response]
 
-TOOL = "harcerz-socjalny"
+TOOL = "harcerz-zwiadowca"
 USER_AGENT = f"Mozilla/5.0 (compatible; {TOOL}/1.0)"
 TIMEOUT = 30
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"

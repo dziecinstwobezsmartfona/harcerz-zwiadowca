@@ -58,7 +58,7 @@ from .api_schemas import (
 )
 from .api_store import Page, PostgresApiStore, group_items_by_story
 
-log = logging.getLogger("harcerz_socjalny.api")
+log = logging.getLogger("harcerz_zwiadowca.api")
 
 SCOPES = ("ro", "rw")
 MAX_ACTOR = 200
@@ -368,7 +368,7 @@ def create_app(store: PostgresApiStore | None = None, tokens: dict[str, Client] 
     app = FastAPI(
         title="harcerz-api",
         version="1",
-        description="Digests, items, accounts and proposals of the harcerz-socjalny agent.",
+        description="Digests, items, accounts and proposals of the Harcerz Zwiadowca agent (harcerz-zwiadowca).",
         lifespan=lifespan,
         docs_url="/docs",  # Swagger UI ("Authorize" takes a bearer token); the schema itself needs no token
         redoc_url=None,
@@ -412,6 +412,6 @@ def main() -> None:
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     uvicorn.run(
-        "harcerz_socjalny.api:app", host="0.0.0.0", port=int(os.getenv("PORT", "8000")),
+        "harcerz_zwiadowca.api:app", host="0.0.0.0", port=int(os.getenv("PORT", "8000")),
         proxy_headers=True, forwarded_allow_ips="*", access_log=False,
     )

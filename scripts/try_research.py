@@ -9,8 +9,8 @@ Usage:  uv run python scripts/try_research.py "https://pubmed.ncbi.nlm.nih.gov/?
 import json
 import sys
 
-from harcerz_socjalny import platforms
-from harcerz_socjalny.research import read_research_account
+from harcerz_zwiadowca import platforms
+from harcerz_zwiadowca.research import read_research_account
 
 
 def main() -> None:

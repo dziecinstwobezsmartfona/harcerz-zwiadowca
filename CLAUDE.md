@@ -1,6 +1,6 @@
-# harcerz-socjalny
+# harcerz-zwiadowca
 
-Local AI agent for the Polish NGO "Dzieciństwo Bez Smartfona". On a schedule it reads tracked social media accounts
+Harcerz Zwiadowca: local AI agent for the Polish NGO "Dzieciństwo Bez Smartfona". On a schedule it reads tracked social media accounts
 (Facebook so far) in a real browser, keeps only new posts, scores their relevance, writes a daily digest in Polish
 and publishes it to Supabase (the Postgres backend of the foundation's front-end). A separate account review proposes
 accounts to add or remove. Portfolio project: clean code, tests, full LangSmith tracing.
@@ -11,8 +11,8 @@ README.md has the user-facing overview and the architecture diagrams.
 uv sync                                         # install everything (Python 3.12, src layout; all dependency groups)
 uv run pytest                                   # tests
 uv run ruff check                               # lint (must stay clean; CI runs both)
-uv run harcerz-socjalny [--limit N] [-v|-vv]    # daily run (-v: progress on stdout; -vv: + library logs, HTTP requests)
-uv run harcerz-socjalny --review-accounts [--no-cleanup] [--no-discovery] [--max-candidates N] [--dry-run] [-v|-vv]
+uv run harcerz-zwiadowca [--limit N] [-v|-vv]    # daily run (-v: progress on stdout; -vv: + library logs, HTTP requests)
+uv run harcerz-zwiadowca --review-accounts [--no-cleanup] [--no-discovery] [--max-candidates N] [--dry-run] [-v|-vv]
 uv run python scripts/accounts.py ...           # accept/dismiss proposals, manage accounts (until the front-end does it)
 uv run python scripts/try_feed.py <site> ...    # read websites with the real feed reader (no memory, model or Supabase)
 uv run python scripts/try_research.py <url> ... # run PubMed/OpenAlex searches with the real research reader (same)
@@ -22,7 +22,7 @@ scripts/check_api_db.sh                         # the API's SQL + the harcerz_ap
 scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/uninstall_schedule.sh removes them
 ```
 
-## Architecture (src/harcerz_socjalny)
+## Architecture (src/harcerz_zwiadowca)
 - `__init__.py` CLI. `config.py` all settings, read from `.env` (import it first).
 - Daily run, `pipeline.py` (linear LangGraph): select_accounts -> read_accounts -> dedupe -> triage -> digest -> publish -> remember.
 - Platforms: `platforms/` = registry (`get`, `names`, `for_link`, `account_url`) + one module per platform:
@@ -110,7 +110,7 @@ scripts/install_schedule.sh [--dry-run]         # systemd user timers; scripts/u
 - Never run the real agent yourself (browser/Facebook/LLM/Supabase writes): stop after tests pass and give the user
   the command to run.
 - To let them test LLM steps safely, suggest a throwaway setup:
-  `HARCERZ_MEMORY_DB=data/memory-test.db SUPABASE_DB_URL= HARCERZ_OUTBOX_DIR=data/outbox-test uv run harcerz-socjalny --limit 3 -v`
+  `HARCERZ_MEMORY_DB=data/memory-test.db SUPABASE_DB_URL= HARCERZ_OUTBOX_DIR=data/outbox-test uv run harcerz-zwiadowca --limit 3 -v`
   (empty SUPABASE_DB_URL: the digest lands in the test outbox; seed accounts with
   `HARCERZ_MEMORY_DB=data/memory-test.db SUPABASE_DB_URL= uv run python scripts/import_accounts.py`).
 - One step at a time, short answers, explain the approach before writing a lot of code.

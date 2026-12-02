@@ -11,7 +11,7 @@ def setup_logging(verbosity: int) -> None:
         stream=sys.stdout,
         force=True,
     )
-    logging.getLogger("harcerz_socjalny").setLevel(
+    logging.getLogger("harcerz_zwiadowca").setLevel(
         logging.DEBUG if verbosity >= 2 else logging.INFO if verbosity == 1 else logging.WARNING
     )
 
@@ -19,13 +19,13 @@ def setup_logging(verbosity: int) -> None:
 def main() -> None:
     """CLI: run the daily pipeline once, or the account review.
 
-    uv run harcerz-socjalny [--limit N] [-v | -vv]
-    uv run harcerz-socjalny --review-accounts [--no-cleanup] [--no-discovery] [--max-candidates N] [--dry-run] [-v | -vv]
+    uv run harcerz-zwiadowca [--limit N] [-v | -vv]
+    uv run harcerz-zwiadowca --review-accounts [--no-cleanup] [--no-discovery] [--max-candidates N] [--dry-run] [-v | -vv]
     """
     import argparse
     import json
 
-    parser = argparse.ArgumentParser(prog="harcerz-socjalny", description="Run the daily digest pipeline once")
+    parser = argparse.ArgumentParser(prog="harcerz-zwiadowca", description="Run the daily digest pipeline once")
     parser.add_argument("--limit", type=int, default=None, help="max accounts to read (default: HARCERZ_MAX_ACCOUNTS)")
     parser.add_argument("-v", "--verbose", action="count", default=0,
                         help="log progress to stdout (-vv: also debug messages and library logs such as HTTP requests)")
@@ -40,7 +40,7 @@ def main() -> None:
     args = parser.parse_args()
 
     setup_logging(args.verbose)
-    # imported here so `import harcerz_socjalny` stays light
+    # imported here so `import harcerz_zwiadowca` stays light
     if args.review_accounts:
         from .review import run_review
 

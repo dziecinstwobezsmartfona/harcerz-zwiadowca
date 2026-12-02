@@ -1,4 +1,4 @@
--- harcerz-api: the least-privilege database role the HTTP API (src/harcerz_socjalny/api.py) connects as.
+-- harcerz-api: the least-privilege database role the HTTP API (src/harcerz_zwiadowca/api.py) connects as.
 -- Run in the Supabase SQL editor after sql/schema.sql. Safe to run more than once: it revokes everything and
 -- grants exactly what is listed here, so removing a line here and re-running removes that right.
 --

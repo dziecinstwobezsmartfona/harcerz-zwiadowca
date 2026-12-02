@@ -42,7 +42,7 @@ log = logging.getLogger(__name__)
 
 Fetch = Callable[[str], httpx.Response]
 
-ROBOTS_AGENT = "harcerz-socjalny"
+ROBOTS_AGENT = "harcerz-zwiadowca"
 USER_AGENT = f"Mozilla/5.0 (compatible; {ROBOTS_AGENT}/1.0)"
 TIMEOUT = 20
 FEED_TYPES = ("application/rss+xml", "application/atom+xml", "application/rdf+xml", "application/feed+json")

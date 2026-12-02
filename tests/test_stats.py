@@ -4,8 +4,8 @@ import subprocess
 import sys
 from datetime import datetime
 
-from harcerz_socjalny import review
-from harcerz_socjalny.stats import ReviewSettings, account_performance, removal_reason
+from harcerz_zwiadowca import review
+from harcerz_zwiadowca.stats import ReviewSettings, account_performance, removal_reason
 
 S = ReviewSettings(window_days=28, min_checks=3, min_reviewed=2, max_failures=3, max_candidates=5, min_relevance=8)
 
@@ -53,7 +53,7 @@ def test_review_reexports_the_rules():
 
 def test_api_modules_import_no_agent_code():
     code = (
-        "import sys, harcerz_socjalny.stats, harcerz_socjalny.accounts, harcerz_socjalny.platforms, harcerz_socjalny.api; "
+        "import sys, harcerz_zwiadowca.stats, harcerz_zwiadowca.accounts, harcerz_zwiadowca.platforms, harcerz_zwiadowca.api; "
         "heavy = [m for m in ('langgraph', 'langchain', 'langsmith', 'playwright', 'httpx') if m in sys.modules]; "
         "print(','.join(heavy))"
     )

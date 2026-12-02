@@ -26,16 +26,16 @@ from datetime import UTC, date, datetime, timedelta
 import psycopg
 from psycopg.types.json import Jsonb
 
-from harcerz_socjalny import config
-from harcerz_socjalny.accounts import PendingProposalError
-from harcerz_socjalny.api_store import PostgresApiStore, group_items_by_story
-from harcerz_socjalny.publish import SupabasePublisher
+from harcerz_zwiadowca import config
+from harcerz_zwiadowca.accounts import PendingProposalError
+from harcerz_zwiadowca.api_store import PostgresApiStore, group_items_by_story
+from harcerz_zwiadowca.publish import SupabasePublisher
 
 TEST_DATE = date(2000, 1, 1)
-PREFIX = "https://facebook.com/harcerz-socjalny-test-api"
+PREFIX = "https://facebook.com/harcerz-zwiadowca-test-api"
 ACCOUNT = PREFIX + "-account"
 CANDIDATE = PREFIX + "-candidate"
-POSTS = [f"https://facebook.com/harcerz-socjalny-test-api-account/posts/{n}" for n in (1, 2, 3)]
+POSTS = [f"https://facebook.com/harcerz-zwiadowca-test-api-account/posts/{n}" for n in (1, 2, 3)]
 
 
 def publication() -> dict:

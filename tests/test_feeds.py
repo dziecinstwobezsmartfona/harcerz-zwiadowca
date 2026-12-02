@@ -3,8 +3,8 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 
-from harcerz_socjalny import config, feeds
-from harcerz_socjalny.memory import Memory
+from harcerz_zwiadowca import config, feeds
+from harcerz_zwiadowca.memory import Memory
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 SITE = "https://example.org/"
@@ -203,7 +203,7 @@ def test_html_to_text():
 
 from test_analyze import FakeModel  # noqa: E402
 
-from harcerz_socjalny.models import ListingArticle, ListingPage  # noqa: E402
+from harcerz_zwiadowca.models import ListingArticle, ListingPage  # noqa: E402
 
 
 def scripted(*responses):

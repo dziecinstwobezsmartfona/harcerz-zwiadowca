@@ -7,11 +7,11 @@ from datetime import date
 import pytest
 from langsmith import tracing_context
 
-from harcerz_socjalny.analyze import NO_NEWS_HEADLINE
-from harcerz_socjalny.memory import Memory
-from harcerz_socjalny.models import AccountPage, Post
-from harcerz_socjalny.pipeline import run_daily
-from harcerz_socjalny.reader import ReadResult
+from harcerz_zwiadowca.analyze import NO_NEWS_HEADLINE
+from harcerz_zwiadowca.memory import Memory
+from harcerz_zwiadowca.models import AccountPage, Post
+from harcerz_zwiadowca.pipeline import run_daily
+from harcerz_zwiadowca.reader import ReadResult
 
 TODAY = date(2026, 11, 30)
 LONG_A = "Nowe badanie pokazuje, że smartfony w sypialni skracają sen dzieci średnio o czterdzieści minut."
@@ -298,7 +298,7 @@ def test_mentions_in_relevant_posts_are_remembered(db, tmp_path):
 
 def test_progress_is_logged(db, tmp_path, caplog):
     pages = {A: [Post(url=f"{A}/posts/pfbid1", text=LONG_A)], B: AccountPage(blocked=True, blocked_reason="login wall")}
-    with caplog.at_level(logging.INFO, logger="harcerz_socjalny"):
+    with caplog.at_level(logging.INFO, logger="harcerz_zwiadowca"):
         run(db, tmp_path, pages)
     lines = [r.getMessage() for r in caplog.records]
     assert "selected 2 account(s) (limit 50): facebook 2" in lines
@@ -311,7 +311,7 @@ def test_progress_is_logged(db, tmp_path, caplog):
 
 
 def test_read_summary_covers_every_reader():
-    from harcerz_socjalny.pipeline import read_summary
+    from harcerz_zwiadowca.pipeline import read_summary
 
     assert read_summary({"posts_extracted": 3, "posts_skipped_seen": 2, "posts_on_page": 9, "scrolls": 1,
                          "model_called": True}) == "3 post(s), 2 seen skipped, 9 on page, 1 scroll(s), model called"

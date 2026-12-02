@@ -6,8 +6,8 @@ from datetime import date, datetime
 
 import pytest
 
-from harcerz_socjalny.accounts import DECISIONS, PostgresAccountStore, proposal_outcome
-from harcerz_socjalny.api_store import Page, PostgresApiStore, _page, group_items_by_story
+from harcerz_zwiadowca.accounts import DECISIONS, PostgresAccountStore, proposal_outcome
+from harcerz_zwiadowca.api_store import Page, PostgresApiStore, _page, group_items_by_story
 
 UNUSED_DB = "postgresql://unused"  # these tests must fail before connecting if they try
 
@@ -117,7 +117,7 @@ def check(account_id, day, status="ok", new=1, relevant=0):
 
 
 def test_with_performance_adds_stats_risk_and_pending_proposal(monkeypatch):
-    monkeypatch.setattr("harcerz_socjalny.config.HARCERZ_REVIEW_MIN_CHECKS", 3)
+    monkeypatch.setattr("harcerz_zwiadowca.config.HARCERZ_REVIEW_MIN_CHECKS", 3)
     accounts = [{"id": 1, "status": "active"}, {"id": 2, "status": "paused"}, {"id": 3, "status": "active"}]
     checks = [check(1, d) for d in (20, 21, 22)] + [check(2, d) for d in (20, 21)] + [check(2, 22, "blocked", new=0)]
     store = StatsStore(checks, [{"account_id": 1, "review_status": "rejected"}], {2: {"id": 9, "kind": "remove"}})

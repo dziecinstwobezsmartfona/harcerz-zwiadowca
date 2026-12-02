@@ -1,6 +1,6 @@
 """Tests for triage and digest writing with a fake model: no LLM calls."""
 
-from harcerz_socjalny.analyze import (
+from harcerz_zwiadowca.analyze import (
     EXCERPT_CHARS,
     MAX_ITEM_CHARS,
     excerpt,
@@ -10,7 +10,7 @@ from harcerz_socjalny.analyze import (
     triage_items,
     write_digest,
 )
-from harcerz_socjalny.models import DigestDraft, DigestIdea, DigestStory, ItemAssessment, TriageResult
+from harcerz_zwiadowca.models import DigestDraft, DigestIdea, DigestStory, ItemAssessment, TriageResult
 
 
 class FakeModel:

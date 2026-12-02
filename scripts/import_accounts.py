@@ -8,9 +8,9 @@ Without it (test mode), they go to the local memory only.
 Re-importing is safe: existing accounts keep their status, new ones are added.
 """
 
-from harcerz_socjalny import config
-from harcerz_socjalny.accounts import PostgresAccountStore
-from harcerz_socjalny.memory import Memory
+from harcerz_zwiadowca import config
+from harcerz_zwiadowca.accounts import PostgresAccountStore
+from harcerz_zwiadowca.memory import Memory
 
 SEED_FILE = config.PROJECT_ROOT / "config" / "accounts.yaml"
 

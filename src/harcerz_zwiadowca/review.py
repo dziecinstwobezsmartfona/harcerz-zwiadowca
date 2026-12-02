@@ -1,6 +1,6 @@
 """Account review: propose accounts to remove and discover new ones. Run it on any schedule:
 
-    uv run harcerz-socjalny --review-accounts [--no-cleanup] [--no-discovery] [--max-candidates N] [--dry-run]
+    uv run harcerz-zwiadowca --review-accounts [--no-cleanup] [--no-discovery] [--max-candidates N] [--dry-run]
 
 A LangGraph graph:  load -> cleanup -> gather_candidates -> check_candidates -> save
 

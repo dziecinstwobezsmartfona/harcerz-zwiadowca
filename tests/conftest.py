@@ -3,7 +3,7 @@
 import pytest
 from langsmith import tracing_context
 
-from harcerz_socjalny import config
+from harcerz_zwiadowca import config
 
 
 @pytest.fixture(autouse=True)

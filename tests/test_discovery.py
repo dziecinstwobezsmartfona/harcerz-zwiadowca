@@ -2,7 +2,7 @@
 
 from test_analyze import FakeModel
 
-from harcerz_socjalny.discovery import (
+from harcerz_zwiadowca.discovery import (
     check_candidate,
     clean_title,
     parse_serper,
@@ -11,8 +11,8 @@ from harcerz_socjalny.discovery import (
     selected_keys,
     write_search_queries,
 )
-from harcerz_socjalny.models import AccountPage, Post
-from harcerz_socjalny.reader import ReadResult
+from harcerz_zwiadowca.models import AccountPage, Post
+from harcerz_zwiadowca.reader import ReadResult
 
 
 def test_parse_serper_keeps_organic_results_with_links():
@@ -107,7 +107,7 @@ def test_check_candidate_without_relevant_posts_or_blocked():
 
 
 def test_write_search_queries_dedupes_and_limits():
-    from harcerz_socjalny.discovery import SearchQueries
+    from harcerz_zwiadowca.discovery import SearchQueries
 
     model = FakeModel(lambda _: SearchQueries(queries=["a b", " a b ", "c d", "", "e f"]))
     queries = write_search_queries(["Jonathan Haidt"], ["Zakaz telefonów"], focus="FOCUS", model=model, n=2)
@@ -117,7 +117,7 @@ def test_write_search_queries_dedupes_and_limits():
 
 
 def test_queries_ask_for_the_platforms_kind_of_source():
-    from harcerz_socjalny.discovery import SearchQueries
+    from harcerz_zwiadowca.discovery import SearchQueries
 
     model = FakeModel(lambda _: SearchQueries(queries=["q"]))
     write_search_queries([], [], focus="F", model=model, platform="facebook")
@@ -145,7 +145,7 @@ def test_web_search_maps_results_to_sites_without_a_filter():
 
 
 def test_home_meta():
-    from harcerz_socjalny.discovery import home_meta
+    from harcerz_zwiadowca.discovery import home_meta
 
     html = ('<html><head><title> Blog  X | o dzieciach </title><meta property="og:description" content="Og">'
             '<meta name="description" content="Piszemy o dzieciach i ekranach."></head></html>')
@@ -156,8 +156,8 @@ def test_home_meta():
 def test_small_model_site_checker_sends_home_page_and_recent_titles():
     import httpx
 
-    from harcerz_socjalny.discovery import SmallModelSiteChecker
-    from harcerz_socjalny.models import SiteProfile
+    from harcerz_zwiadowca.discovery import SmallModelSiteChecker
+    from harcerz_zwiadowca.models import SiteProfile
 
     profile = SiteProfile(name="Blog X", kind="blog", language="pl", topics="screens", regular=True, reason="r")
     model = FakeModel(lambda _: profile)
@@ -182,7 +182,7 @@ def test_small_model_site_checker_sends_home_page_and_recent_titles():
 
 
 def test_check_candidate_with_a_site_checker():
-    from harcerz_socjalny.models import SiteProfile
+    from harcerz_zwiadowca.models import SiteProfile
 
     def checker(kind):
         return lambda url, posts: SiteProfile(name="S", kind=kind, language="pl", topics="t", regular=True, reason="why")

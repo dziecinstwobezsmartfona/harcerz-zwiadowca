@@ -10,10 +10,10 @@ import argparse
 
 import psycopg
 
-from harcerz_socjalny import config
-from harcerz_socjalny.accounts import PostgresAccountStore
+from harcerz_zwiadowca import config
+from harcerz_zwiadowca.accounts import PostgresAccountStore
 
-PREFIX = "https://facebook.com/harcerz-socjalny-test-"
+PREFIX = "https://facebook.com/harcerz-zwiadowca-test-"
 
 
 def discovered(name: str) -> dict:

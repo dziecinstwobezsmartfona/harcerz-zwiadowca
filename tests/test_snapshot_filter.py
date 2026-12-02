@@ -1,4 +1,4 @@
-from harcerz_socjalny.snapshot_filter import clean_post_snapshot, find_permalink
+from harcerz_zwiadowca.snapshot_filter import clean_post_snapshot, find_permalink
 
 POST = """\
 - article "Strona Testowa":

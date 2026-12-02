@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install (or reconfigure) the scheduled runs of harcerz-socjalny as systemd user timers (Linux only).
+# Install (or reconfigure) the scheduled runs of harcerz-zwiadowca as systemd user timers (Linux only).
 #
 #   scripts/install_schedule.sh            ask for the schedule and install it
 #   scripts/install_schedule.sh --dry-run  ask, then only print the unit files (systemd is not touched)
@@ -134,7 +134,7 @@ next_run() {
 }
 
 # ---------- questions ----------
-echo "harcerz-socjalny: scheduled runs (project: $REPO)"
+echo "harcerz-zwiadowca: scheduled runs (project: $REPO)"
 echo
 echo "Daily digest - how often?"
 echo "  1) every day"
@@ -204,7 +204,7 @@ Type=oneshot
 WorkingDirectory=$REPO
 Environment=HARCERZ_HEADLESS=true
 # both jobs share this lock, so only one browser uses the profile at a time (waits up to 2 h)
-ExecStart="$FLOCK" -w 7200 "$REPO/data/agent.lock" "$UV" run harcerz-socjalny$2
+ExecStart="$FLOCK" -w 7200 "$REPO/data/agent.lock" "$UV" run harcerz-zwiadowca$2
 TimeoutStartSec=3h
 Nice=10
 EOF
@@ -226,11 +226,11 @@ WantedBy=timers.target
 EOF
 }
 
-DIGEST_SERVICE="$(service_unit "harcerz-socjalny daily digest" "")"
-DIGEST_TIMER="$(timer_unit "harcerz-socjalny daily digest ($DIGEST_DESC at $DIGEST_TIME)" "$DIGEST_CAL")"
+DIGEST_SERVICE="$(service_unit "harcerz-zwiadowca daily digest" "")"
+DIGEST_TIMER="$(timer_unit "harcerz-zwiadowca daily digest ($DIGEST_DESC at $DIGEST_TIME)" "$DIGEST_CAL")"
 if [[ -n "$REVIEW_CAL" ]]; then
-    REVIEW_SERVICE="$(service_unit "harcerz-socjalny account review" " --review-accounts")"
-    REVIEW_TIMER="$(timer_unit "harcerz-socjalny account review ($REVIEW_DESC at $REVIEW_TIME)" "$REVIEW_CAL")"
+    REVIEW_SERVICE="$(service_unit "harcerz-zwiadowca account review" " --review-accounts")"
+    REVIEW_TIMER="$(timer_unit "harcerz-zwiadowca account review ($REVIEW_DESC at $REVIEW_TIME)" "$REVIEW_CAL")"
 fi
 
 # ---------- summary ----------
@@ -240,7 +240,7 @@ echo "  Digest: $DIGEST_DESC at $DIGEST_TIME   (next: $(next_run "$DIGEST_CAL"))
 if [[ -n "$REVIEW_CAL" ]]; then
     echo "  Review: $REVIEW_DESC at $REVIEW_TIME   (next: $(next_run "$REVIEW_CAL"))"
 else
-    echo "  Review: not scheduled (run it by hand: uv run harcerz-socjalny --review-accounts)"
+    echo "  Review: not scheduled (run it by hand: uv run harcerz-zwiadowca --review-accounts)"
 fi
 echo "  While logged out: $($LINGER && echo yes || echo "no change")"
 echo "  Runs start up to 5 min after the set time; the browser runs headless."

@@ -3,12 +3,12 @@ import sys
 
 import pytest
 
-from harcerz_socjalny import setup_logging
+from harcerz_zwiadowca import setup_logging
 
 
 @pytest.fixture(autouse=True)
 def restore_logging():
-    root, ours = logging.getLogger(), logging.getLogger("harcerz_socjalny")
+    root, ours = logging.getLogger(), logging.getLogger("harcerz_zwiadowca")
     saved = (root.level, list(root.handlers), ours.level)
     yield
     root.setLevel(saved[0])
@@ -24,5 +24,5 @@ def restore_logging():
 def test_verbosity_levels(verbosity, root, ours):
     setup_logging(verbosity)
     assert logging.getLogger().level == root
-    assert logging.getLogger("harcerz_socjalny").level == ours
+    assert logging.getLogger("harcerz_zwiadowca").level == ours
     assert logging.getLogger().handlers[0].stream is sys.stdout

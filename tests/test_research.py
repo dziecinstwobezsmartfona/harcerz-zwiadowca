@@ -5,9 +5,9 @@ from urllib.parse import parse_qsl, urlsplit
 import httpx
 import pytest
 
-from harcerz_socjalny import config, research
-from harcerz_socjalny.memory import Memory
-from harcerz_socjalny.models import ResearchPost
+from harcerz_zwiadowca import config, research
+from harcerz_zwiadowca.memory import Memory
+from harcerz_zwiadowca.models import ResearchPost
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 PUBMED = "https://pubmed.ncbi.nlm.nih.gov/?term=smartphone+adolescents"
@@ -95,7 +95,7 @@ def test_pubmed_queries_recent_papers_then_fetches_them_in_one_call():
     (search_path, search_q), (fetch_path, fetch_q) = api.calls
     assert search_path.endswith("esearch.fcgi") and search_q["term"] == "smartphone adolescents"
     assert search_q["datetype"] == "edat" and search_q["mindate"] == "2026/11/01" and search_q["maxdate"] == "2026/12/01"
-    assert search_q["retmax"] == "20" and search_q["tool"] == "harcerz-socjalny" and "api_key" not in search_q
+    assert search_q["retmax"] == "20" and search_q["tool"] == "harcerz-zwiadowca" and "api_key" not in search_q
     assert fetch_path.endswith("efetch.fcgi") and fetch_q["id"] == "41000001,41000002"
 
 

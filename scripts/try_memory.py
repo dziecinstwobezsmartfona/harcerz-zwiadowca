@@ -8,9 +8,9 @@ Usage:  uv run python scripts/try_memory.py https://www.facebook.com/<page>
 import json
 import sys
 
-from harcerz_socjalny import config
-from harcerz_socjalny.memory import Memory
-from harcerz_socjalny.reader import read_account
+from harcerz_zwiadowca import config
+from harcerz_zwiadowca.memory import Memory
+from harcerz_zwiadowca.reader import read_account
 
 
 def main() -> None:

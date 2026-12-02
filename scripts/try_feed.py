@@ -9,8 +9,8 @@ Usage:  uv run python scripts/try_feed.py https://example.org [more sites ...]
 import json
 import sys
 
-from harcerz_socjalny import platforms
-from harcerz_socjalny.feeds import read_feed_account
+from harcerz_zwiadowca import platforms
+from harcerz_zwiadowca.feeds import read_feed_account
 
 
 def main() -> None:
