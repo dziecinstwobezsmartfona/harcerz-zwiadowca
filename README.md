@@ -10,7 +10,14 @@ seen before, scores how relevant they are to the foundation's mission, and write
 Supabase, which serves as a backend Postgres database for the foundation's front-end. Readers' verdicts on the posts flow back and help the agent
 decide which accounts are worth following, and it proposes new ones it finds.
 
-The name means "social scout" (*harcerz* is a scout).
+The name means "scout pathfinder" (*harcerz* is a scout, *zwiadowca* the one who goes ahead to scout).
+
+The repository holds two deployables: the **agent**, which runs on a local machine on a schedule, and **harcerz-api**,
+a small FastAPI service in a Docker container on Railway that the foundation's website
+([dbs-strona](https://github.com/dziecinstwobezsmartfona/dbs-strona)) uses to review digests and manage accounts.
+
+**Built and maintained by [Maciej Piskorski](https://github.com/strixaestas)**, as a volunteer, in spare time. An overview
+of the foundation's whole technology stack is on [my GitHub profile](https://github.com/strixaestas).
 
 ## How it works
 
@@ -18,9 +25,9 @@ The name means "social scout" (*harcerz* is a scout).
 
 ```mermaid
 flowchart LR
-    timer["systemd user timers"] --> agent
 
     subgraph local["Local machine"]
+        timer["systemd user timers"] --> agent
         agent["harcerz-zwiadowca<br/>LangGraph pipeline"]
         browser["Playwright + Chromium<br/>agent's own logged-in profile"]
         memory[("SQLite memory<br/>seen posts, stories, runs")]
@@ -37,7 +44,12 @@ flowchart LR
     agent --> serper["Serper web search<br/>account discovery"]
     agent -. traces .-> langsmith["LangSmith"]
     agent --> supabase[("Supabase Postgres<br/>digests, items, accounts, proposals")]
-    supabase <--> frontend["Foundation front-end<br/>readers select / reject posts"]
+    subgraph railway["Railway"]
+        api["harcerz-api<br/>FastAPI, Docker<br/>least-privilege DB role"]
+        frontend["dbs-strona<br/>foundation website + admin panel<br/>readers select / reject posts"]
+    end
+    api <--> supabase
+    frontend -- "bearer token<br/>private network" --> api
 ```
 
 ### The daily run
@@ -73,31 +85,21 @@ flowchart LR
 
 ## Design decisions
 
-- **Few tokens per post.** Each post is snapshotted separately from the page's accessibility tree, scrolling stops
+- **Minimizing number of tokens per post** - each post is snapshotted separately from the page's accessibility tree, scrolling stops
   once already-seen posts appear, interface clutter is stripped
-  ([snapshot_filter.py](src/harcerz_zwiadowca/snapshot_filter.py)), and only unseen posts reach the small model.
-- **Websites cost no model call.** A site is read through its RSS/Atom feed ([feeds.py](src/harcerz_zwiadowca/feeds.py)):
-  the feed's full text when it has it, otherwise the article's main text (trafilatura, only where robots.txt allows),
-  capped at 1500 characters. A site without a feed is read from its listing page: the small model picks the article
-  links (by number, so it can't invent any). Links shared in relevant posts are leads for discovering new sites
-  (national news portals and social networks excluded); before a site is proposed, the small model checks what kind
-  of site it is (blogs, newsletters, organisations, research, public institutions and specialised media pass;
-  general news, aggregators and shops don't).
-- **Research through APIs, not journal websites.** An account is a saved search: a PubMed or OpenAlex search URL
-  (a journal is an OpenAlex ISSN filter) ([research.py](src/harcerz_zwiadowca/research.py)). Each paper becomes one
-  post keyed by its DOI, so the same paper found twice, or shared on Facebook, is processed once. The journal is shown
-  as the author, the abstract's conclusions and results come first, and preprints are marked as not peer reviewed.
-- **Each post is processed once**, keyed by its normalized URL and a hash of its text (Facebook sometimes shows the
-  same post under different links).
-- **Structured output everywhere** (`with_structured_output` and Pydantic models). The digest model cites posts by
-  number, never by URL, so it cannot make up links.
-- **The digest avoids repeats**: it sees the stories of the last 21 days, and a day without relevant posts publishes
-  a short "no news" digest without calling a model, so readers can see the agent ran.
-- **Publishing never loses a digest.** One digest per date (a later run adds its posts and stories to it), one transaction per digest,
-  and a local outbox that is flushed, oldest first, at the start of the next run. Posts are marked as seen only
-  after the digest is published or queued.
-- **People stay in charge.** The agent never changes an account's status; it only proposes additions and removals.
-- **Fully traceable.** Every run, model call and browser step shows up in LangSmith, and the digest links to its trace.
+  ([snapshot_filter.py](src/harcerz_zwiadowca/snapshot_filter.py)), and only unseen posts are processed by the LLM model.
+- **No need to call LLM for a website** - a site is read through its RSS/Atom feed ([feeds.py](src/harcerz_zwiadowca/feeds.py)):
+  the feed's full text when it has it, otherwise the article's main text (trafilatura, if allowed by robots.txt),
+  capped at 1500 characters. A site without a feed is read from its listing page, LLM picks the article
+  links (by number, so it can't invent any). Links shared in relevant posts are leads for discovering new sites. Before a site is proposed, the model checks what kind of site it is (blog, newsletter, organization, research, public institutions are ok, but general news, aggregators and shops are rejected)
+- **Research through APIs** - an account is a saved search in PubMed or OpenAlex (a journal is an OpenAlex ISSN filter) ([research.py](src/harcerz_zwiadowca/research.py)). Each paper becomes one post keyed by its DOI, so the same paper found twice, or shared on Facebook, is processed only once
+- **Each post is processed once** - keyed by its normalized URL and a hash of its text (Facebook sometimes shows the
+  same post under different links)
+- **Structured output** - (`with_structured_output` and Pydantic models). The digest model cites posts by
+  number, not URL, so it cannot make up links
+- **The digest avoids repeats** - it sees the stories of the last 21 days, and the result of a run without relevant posts is a "no news" digest without calling a model, so readers can see the agent ran
+- **Human In The Loop** - the agent doesn't change an account's status, only proposes additions and removals
+- **Fully traceable** - every run, model call and browser step shows up in LangSmith, and the digest links to its trace.
 
 ## Tech stack
 
