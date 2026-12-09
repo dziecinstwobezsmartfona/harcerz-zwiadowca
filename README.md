@@ -83,6 +83,98 @@ flowchart LR
     D2 --> Q[("'add' proposals<br/>for relevant candidates")]
 ```
 
+## HTTP API (harcerz-api)
+
+The website does not connect to the database directly. It sends its requests to a small HTTP API, which is defined in
+[api.py](src/harcerz_zwiadowca/api.py). The request and response formats are described in
+[api_schemas.py](src/harcerz_zwiadowca/api_schemas.py), and the running service shows interactive OpenAPI documentation
+at `/docs`. The downstream agents that write articles and social media posts will use the same API, so all access to the
+database goes through one place.
+
+| Endpoints | Required token scope |
+|---|---|
+| `GET /v1/summary`, `/v1/digests`, `/v1/digests/{id}`, `/v1/digests/by-date/{date}`, `/v1/items`, `/v1/accounts`, `/v1/accounts/{id}`, `/v1/proposals` | `ro` |
+| `PATCH /v1/items/{id}`, `POST /v1/items/review` (bulk), `POST /v1/proposals/{id}/decision`, `POST /v1/accounts`, `PATCH /v1/accounts/{id}` | `rw` |
+| `GET /healthz` | none |
+
+The `/healthz` endpoint does not query the database. We set it up this way on purpose: if the health check depended on
+the database, a short database outage would cause the hosting platform to restart the API, even though the API itself
+was working.
+
+### Dependencies and Docker image
+
+The API runs as a separate service with its own set of dependencies. It does not import any of the agent code, and a
+test checks that LangChain, LangGraph, LangSmith and Playwright are not loaded when the API starts.
+
+The Docker image installs only the `api` dependency group from the lock file. The image is built in several stages:
+dependencies are installed in a build stage, and only the result is copied into the final image. The service runs as a
+non-root user. The `.dockerignore` file is an allowlist, which means that only the files it lists are sent to the
+build. Any other file, including the `data/` directory and the `.env` file, is left out.
+
+### Authentication
+
+Each client has its own bearer token, which is a secret string sent in the `Authorization` header. The tokens are set in
+the `HARCERZ_API_TOKENS` environment variable, and each token has one of two scopes: `ro` allows only GET requests, and
+`rw` also allows the write endpoints listed above.
+
+The API compares tokens in constant time. This means that the comparison takes the same amount of time whether the first
+character is wrong or only the last one is, so an attacker can't work out a valid token by measuring response times.
+
+If no tokens are configured, the API stops at startup with an error. This prevents it from being deployed by mistake
+without authentication. Clients can also send an `X-Actor` header with the name of the editor who made a change, and the
+API writes that name to the log.
+
+### Database permissions
+
+The API connects to the database as a dedicated role, `harcerz_api`, which has only the permissions the API needs. The
+permissions are defined in [sql/api_role.sql](sql/api_role.sql). The role can:
+
+- read the five tables,
+- update the verdict, status and note columns (and no other columns),
+- insert new rows into the accounts table (and no other table).
+
+The role cannot delete rows or change the content of digests. It also has row-level security policies, a limit on the
+number of open connections, and a time limit for each statement.
+
+You can run the script more than once and get the same result each time. It first revokes all permissions from the role
+and then grants exactly the ones listed in the file.
+
+### Versioning and error handling
+
+Changes to the `/v1` endpoints are limited to additions, such as new endpoints or new optional fields. Existing fields
+are not removed or renamed, so clients written for an earlier version of `/v1` keep working.
+
+List endpoints use keyset pagination. Each response includes a cursor, and the client sends this cursor back to get the
+next page. The format of the cursor is internal to the API, so clients should pass it back unchanged and not try to read
+or build it themselves. Unlike pagination based on page numbers or offsets, this approach does not skip or repeat items
+when rows are added between requests.
+
+When the database is unavailable, the API returns 503 (Service Unavailable) instead of 500 (Internal Server Error), so
+clients can tell a temporary outage apart from a bug. Requests that conflict with the current state of the data return
+409 (Conflict). For example, this happens when someone tries to decide a proposal that was already decided, or to change
+an account that still has a pending proposal.
+
+The website repository (dbs-strona) contains a copy of the OpenAPI specification. Its contract test compares this copy
+with the website's zod schemas (the TypeScript definitions that the website uses to validate API responses) and fails if
+they no longer match.
+
+### Deployment
+
+The API is hosted on Railway. Every push to the `main` branch starts a new build from the `Dockerfile` in the repository
+root. The website connects to the API over Railway's private network, so the traffic between them does not go over the
+public internet.
+
+### Continuous integration
+
+In addition to the regular tests, CI runs two jobs that check the API:
+
+- [check_api_image.sh](scripts/check_api_image.sh) builds the Docker image and runs a quick check, without a database,
+  that the service starts and responds correctly. It checks that the health endpoint returns 200, that a request without
+  a token returns 401, and that a request that needs the database returns 503.
+- [check_api_db.sh](scripts/check_api_db.sh) starts a temporary Postgres database in Docker and applies the schema and the
+  `harcerz_api` role. It then runs every query and write from the store module as that role, and checks that the database
+  rejects writes the role has no permission for.
+  
 ## Design decisions
 
 - **Minimizing number of tokens per post** - each post is snapshotted separately from the page's accessibility tree, scrolling stops
@@ -103,8 +195,7 @@ flowchart LR
 
 ## Tech stack
 
-Python 3.12, uv, LangChain + LangGraph, LangSmith, Playwright (local Chromium), SQLite, Supabase Postgres (psycopg),
-Serper, systemd timers, pytest, ruff, GitHub Actions.
+Python 3.12, uv, LangChain + LangGraph, LangSmith, Playwright (local Chromium), SQLite, Supabase Postgres (psycopg), FastAPI + uvicorn, Docker, Railway, Serper, systemd timers, pytest, ruff, GitHub Actions.
 
 ## Project layout
 
@@ -128,10 +219,16 @@ src/harcerz_zwiadowca/
   discovery.py        candidate accounts from mentions and web search
   models.py           Pydantic schemas for structured output
   config.py           settings from .env
+  api.py              harcerz-api: the FastAPI app, authentication and routes (does not import agent code)
+  api_schemas.py      request and response models of the /v1 API (Pydantic)
+  api_store.py        database queries used by the API
 config/
   focus.md            the foundation's focus, in Polish (editable; read by the models)
   accounts.yaml       seed list of accounts
 sql/schema.sql        Supabase tables (idempotent)
+sql/api_role.sql      the API's database role: permissions and row-level security policies (idempotent)
+Dockerfile            Docker image of the API (multi-stage build, API dependencies only)
+docs/plans/           design documents written before each larger feature
 scripts/              login, account management, smoke and end-to-end checks, scheduling
 tests/                pytest suite (no browser, LLM or network)
 ```
@@ -204,10 +301,20 @@ uv run pytest       # tests
 uv run ruff check   # lint
 ```
 
-The tests never reach a browser, a model or the network: the pipeline tests inject a fake reader, triager and
-writer into `run_daily()`, the review tests use a fake account store, the analysis tests a fake model, and
-[tests/conftest.py](tests/conftest.py) turns off tracing, Supabase and web search. CI runs the same two commands on
-every push.
+The tests don't use a browser, a model or the network. The pipeline tests pass a fake reader, triager and writer to
+`run_daily()`, the review tests use a fake account store, and the analysis tests use a fake model.
+[tests/conftest.py](tests/conftest.py) turns off tracing, Supabase and web search for all tests.
+
+CI runs three jobs on every push: the linter and the tests, a check of the API's Docker image, and a check of the API's
+database role. The last two are described in [HTTP API](#http-api-harcerz-api).
+
+## How this is built
+
+I designed the architecture and set the rules the code has to follow, which are listed in [CLAUDE.md](CLAUDE.md). I use
+Claude Code to write much of the implementation, and I review every change, which is why some commits have a
+`Co-Authored-By` line. A few things help me check that this code is correct. The steps of the pipeline are passed in as
+functions, so the tests can replace them with fakes. A CI job checks the database role against a real Postgres database,
+and CI runs all the tests on every push.
 
 ## Limitations
 

@@ -1,9 +1,11 @@
 # harcerz-zwiadowca
 
-Harcerz Zwiadowca: local AI agent for the Polish NGO "Dzieciństwo Bez Smartfona". On a schedule it reads tracked social media accounts
-(Facebook so far) in a real browser, keeps only new posts, scores their relevance, writes a daily digest in Polish
-and publishes it to Supabase (the Postgres backend of the foundation's front-end). A separate account review proposes
-accounts to add or remove. Portfolio project: clean code, tests, full LangSmith tracing.
+Harcerz Zwiadowca is a local AI agent for the Polish NGO "Dzieciństwo Bez Smartfona", and the foundation uses it in
+production. On a schedule, it reads the accounts the foundation follows: Facebook pages in a real browser, websites
+through their RSS/Atom feeds, and saved searches in PubMed and OpenAlex. It keeps only the new posts, scores how relevant
+they are, writes a daily digest in Polish and publishes it to postgresql database hosted on Supabase. A separate account review proposes accounts to
+add or remove. harcerz-api (FastAPI, Docker, Railway) gives the foundation's website (dbs-strona) access to this data.
+The code should be clean and tested, and every run should be fully traced in LangSmith.
 README.md has the user-facing overview and the architecture diagrams.
 
 ## Commands
